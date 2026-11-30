@@ -5460,10 +5460,7 @@ const BASELINE_ERP_TERRITORIES = [];
     if (detected) {
       return detected === targetProg;
     }
-    // If employee has no specific program department tag, allow only for programs without dedicated HR branch tags
-    if (targetProg === 'Abbott Diabetes Care' || targetProg === 'Bayer Consumer Health') {
-      return false;
-    }
+    // Keep newly created / untagged ERPNext Employees visible across blank or newly seeded databases
     return true;
   }
 
@@ -6694,6 +6691,20 @@ const BASELINE_ERP_TERRITORIES = [];
               localStorage.removeItem('pims_active_employees_v1');
               localStorage.removeItem('pims_employees_v1');
             } catch (_) {}
+            if (window.pendingCreatedEmployeeFullName) {
+              const targetName = String(window.pendingCreatedEmployeeFullName).trim().toLowerCase();
+              const createdEmp = availableEmployees.find(e => {
+                const ename = String(e.employee_name || `${e.first_name || ''} ${e.last_name || ''}`).trim().toLowerCase();
+                return ename === targetName;
+              });
+              if (createdEmp) {
+                window.pendingCreatedEmployeeFullName = '';
+                const spModal = document.getElementById('newSalesPersonModalOverlay');
+                if (spModal && spModal.classList.contains('active') && typeof selectErpItem === 'function') {
+                  selectErpItem('newSpEmployee', createdEmp.name, `${createdEmp.name} - ${createdEmp.employee_name || createdEmp.name}`, createdEmp);
+                }
+              }
+            }
           }
         } catch (empErr) {
           console.warn('[Streamlit Live Employees Warning]', empErr);
@@ -10916,7 +10927,7 @@ const BASELINE_ERP_TERRITORIES = [];
         emptyDiv.style.cssText = 'padding: 10px 14px; color: #64748B; font-size: 11.5px; font-style: italic;';
         emptyDiv.innerText = rawQ
           ? `No Parent Sales Person matching "${query}"`
-          : 'No data available';
+          : 'No data available — leave blank to auto-create under "Sales Team", or type a new folder name';
         menu.appendChild(emptyDiv);
         appendCustomParentOption();
       } else {
@@ -11909,29 +11920,11 @@ const BASELINE_ERP_TERRITORIES = [];
     }
 
     const fullName = `${fn} ${mn ? mn + ' ' : ''}${ln}`.trim();
-    const tempEmpId = `HR-EMP-${Math.floor(10000 + Math.random() * 90000)}`;
+    const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
 
-    const newEmpRecord = {
-      name: tempEmpId,
-      employee_name: fullName,
-      first_name: fn,
-      last_name: ln,
-      gender: gender,
-      date_of_birth: dob,
-      date_of_joining: doj,
-      company: company,
-      status: status,
-      designation: designation,
-      reports_to: reportsTo,
-      cell_number: cellNumber,
-      company_email: companyEmail
-    };
-
-    availableEmployees.unshift(newEmpRecord);
-    localStorage.setItem('pims_employees_v1', JSON.stringify(availableEmployees));
-
-    // Streamlit bidirectional dispatch
-    if (isStreamlitActive || (window.parent && window.parent !== window)) {
+    if (inStreamlit) {
+      // Streamlit authoritative mode: never fabricate a fake HR-EMP ID or write localStorage ghost employees
+      window.pendingCreatedEmployeeFullName = fullName;
       try {
         window.parent.postMessage({
           isStreamlitMessage: true,
@@ -11954,9 +11947,36 @@ const BASELINE_ERP_TERRITORIES = [];
           }
         }, "*");
       } catch (_) {}
+      closeNewEmployeeModal();
+      const spNameInp = document.getElementById('newSpNameInput');
+      if (spNameInp && !spNameInp.value.trim()) {
+        spNameInp.value = fullName;
+      }
+      showToast(`Creating Employee "${fullName}" live on ERPNext...`, 'info', 2500);
+      return;
     }
 
-    // Direct ERPNext API call
+    const tempEmpId = `HR-EMP-${Math.floor(10000 + Math.random() * 90000)}`;
+    const newEmpRecord = {
+      name: tempEmpId,
+      employee_name: fullName,
+      first_name: fn,
+      last_name: ln,
+      gender: gender,
+      date_of_birth: dob,
+      date_of_joining: doj,
+      company: company,
+      status: status,
+      designation: designation,
+      reports_to: reportsTo,
+      cell_number: cellNumber,
+      company_email: companyEmail
+    };
+
+    availableEmployees.unshift(newEmpRecord);
+    localStorage.setItem('pims_employees_v1', JSON.stringify(availableEmployees));
+
+    // Direct ERPNext API call (standalone mode only)
     try {
       const payload = {
         first_name: fn,
