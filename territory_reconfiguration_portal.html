@@ -6763,6 +6763,16 @@ const BASELINE_ERP_TERRITORIES = [];
         if (treeSync && treeSync.timestamp && treeSync.timestamp > lastProcessedTreeEventTs) {
           lastProcessedTreeEventTs = treeSync.timestamp;
           showToast(treeSync.message, treeSync.status || 'info', 4500);
+          if (treeSync.action === 'sales_person_create' && window.pendingCreatedSalesPerson) {
+            const pendSp = window.pendingCreatedSalesPerson;
+            window.pendingCreatedSalesPerson = null;
+            if (treeSync.status === 'error' && pendSp.fieldId) {
+              const inp = document.getElementById(pendSp.fieldId + 'Input');
+              if (inp && inp.value.trim().toLowerCase() === String(pendSp.name || '').trim().toLowerCase()) {
+                clearErpSelection(pendSp.fieldId);
+              }
+            }
+          }
           const syncBtn = document.getElementById('headerSyncBtn');
           if (syncBtn && syncBtn.disabled) {
             syncBtn.disabled = false;
@@ -11830,14 +11840,22 @@ const BASELINE_ERP_TERRITORIES = [];
     // Auto-select into the triggering dropdown (or active modal)
     const triggerField = window.activeSpCreationTriggerField;
     window.activeSpCreationTriggerField = null;
+    let selectedTargetField = null;
     if (triggerField && document.getElementById(triggerField + 'Input')) {
+      selectedTargetField = triggerField;
       selectErpItem(triggerField, spName, spName, newSpRecord);
     } else if (document.getElementById('treeAddModalOverlay').classList.contains('active')) {
+      selectedTargetField = 'treeAddManager';
       selectErpItem('treeAddManager', spName, spName, newSpRecord);
     } else if (document.getElementById('treeEditModalOverlay').classList.contains('active')) {
+      selectedTargetField = 'treeEditManager';
       selectErpItem('treeEditManager', spName, spName, newSpRecord);
     } else if (document.getElementById('editModalOverlay') && document.getElementById('editModalOverlay').classList.contains('active')) {
+      selectedTargetField = 'editManager';
       selectErpItem('editManager', spName, spName, newSpRecord);
+    }
+    if (inStreamlit) {
+      window.pendingCreatedSalesPerson = { name: spName, fieldId: selectedTargetField };
     }
 
     // Synchronize views across the portal so changes are immediately visible

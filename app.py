@@ -1892,10 +1892,8 @@ def execute_institution_action(opener, action, payload):
 _TERRITORY_ROOT_CACHE = None
 
 def _get_territory_root_node(opener, headers_json):
-    """Detects the top-level root folder in ERPNext Territory tree (typically 'All Territories')."""
+    """Detects the live top-level root folder in ERPNext Territory tree (typically 'All Territories')."""
     global _TERRITORY_ROOT_CACHE
-    if _TERRITORY_ROOT_CACHE:
-        return _TERRITORY_ROOT_CACHE
     if not opener:
         return None
     try:
@@ -2128,10 +2126,8 @@ def _ensure_district_custom_fields(opener, headers_json):
             pass
 
 def _get_sales_person_root_node(opener, headers_json):
-    """Detects the top-level root folder in ERPNext Sales Person tree (returns None if DocType is empty)."""
+    """Detects the live top-level root folder in ERPNext Sales Person tree (returns None if DocType is empty)."""
     global _SALES_PERSON_ROOT_CACHE
-    if _SALES_PERSON_ROOT_CACHE:
-        return _SALES_PERSON_ROOT_CACHE
     if not opener:
         return None
     try:
@@ -2271,6 +2267,7 @@ def _create_sp_via_rest_or_treeview(opener, sp_name, parent_sp, is_group, base_b
         form_data = urllib.parse.urlencode({
             "doctype": "Sales Person",
             "parent": clean_parent,
+            "parent_sales_person": clean_parent,
             "sales_person_name": clean_sp,
             "is_group": str(int(is_group or 0)),
             "is_root": "true" if not clean_parent else "false"
@@ -2425,6 +2422,15 @@ def _ensure_sales_person_exists_in_erpnext(
         return False, "", "No active ERPNext connection."
 
     _ensure_district_custom_fields(opener, headers_json)
+    # Guard against self-parenting when user creates the root 'Sales Team' folder itself or sets parent == name
+    if clean_sp.lower() == "sales team":
+        root_ok, root_sp, root_err = _ensure_sales_person_root_exists(opener, headers_json)
+        if root_ok and root_sp:
+            return True, root_sp, ""
+        return False, "", root_err or "Could not create root Sales Person ('Sales Team') on ERPNext."
+    if safe_str(parent_sp) and safe_str(parent_sp).lower() == clean_sp.lower():
+        return False, "", f'"{clean_sp}" cannot be its own Parent Sales Person. Leave Parent blank to place it under Sales Team.'
+
     p_ok, resolved_parent, p_err = _ensure_parent_sales_person_is_group(
         opener,
         parent_sp,
@@ -2433,6 +2439,8 @@ def _ensure_sales_person_exists_in_erpnext(
     )
     if not p_ok:
         return False, "", f'Could not create/verify Parent Sales Person "{parent_sp}": {p_err}'
+    if resolved_parent and resolved_parent.lower() == clean_sp.lower():
+        return True, resolved_parent, ""
 
     body = {
         "sales_person_name": clean_sp,
