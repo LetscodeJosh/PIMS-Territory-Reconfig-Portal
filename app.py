@@ -3773,12 +3773,31 @@ def execute_tree_action(opener, action, payload):
 
         elif action == "employee_create":
             first_name = safe_str(payload.get("first_name"))
+            if not first_name:
+                return "error", "Employee First Name cannot be blank."
             last_name = safe_str(payload.get("last_name"))
             gender = safe_str(payload.get("gender")) or "Male"
             dob = safe_str(payload.get("date_of_birth")) or "1995-01-01"
             doj = safe_str(payload.get("date_of_joining")) or "2024-01-01"
-            company = safe_str(payload.get("company")) or "Professional Insights Marketing Services"
+            company = safe_str(payload.get("company"))
             status = safe_str(payload.get("status")) or "Active"
+            # Resolve live Company from ERPNext so blank/custom Staging sites never fail with Company LinkValidationError
+            live_default_company = ""
+            try:
+                comp_url = f"{ERPNEXT_SERVER_URL}/api/resource/Company?fields=%5B%22name%22%5D&limit_page_length=5"
+                comp_res = call_erpnext_resiliently(opener, urllib.request.Request(comp_url, headers=headers_json), timeout=8)
+                comp_rows = json.loads(comp_res.read().decode("utf-8")).get("data", [])
+                if isinstance(comp_rows, list) and comp_rows:
+                    comp_names = [safe_str(c.get("name")) for c in comp_rows if safe_str(c.get("name"))]
+                    if comp_names:
+                        live_default_company = comp_names[0]
+                        if not company or not any(c.lower() == company.lower() for c in comp_names):
+                            company = live_default_company
+            except Exception:
+                pass
+            if not company:
+                company = "Professional Insights Marketing Services"
+
             body = {
                 "first_name": first_name,
                 "gender": gender,
@@ -3800,17 +3819,47 @@ def execute_tree_action(opener, action, payload):
             if payload.get("cell_number"):
                 body["cell_number"] = safe_str(payload.get("cell_number"))
             if payload.get("company_email"):
-                body["company_email"] = safe_str(payload.get("company_email"))
+                emp_email = safe_str(payload.get("company_email"))
+                body["company_email"] = emp_email
+                resolved_emp_uid = _resolve_user_id(opener, emp_email, headers_json)
+                if resolved_emp_uid:
+                    body["user_id"] = resolved_emp_uid
 
-            data = json.dumps(body).encode("utf-8")
-            req = urllib.request.Request(
-                f"{ERPNEXT_SERVER_URL}/api/resource/Employee",
-                data=data,
-                headers=headers_json,
-                method="POST"
-            )
-            res = call_erpnext_resiliently(opener, req, timeout=12)
-            if res.status in [200, 201]:
+            def _post_emp(p_body):
+                req = urllib.request.Request(
+                    f"{ERPNEXT_SERVER_URL}/api/resource/Employee",
+                    data=json.dumps(p_body).encode("utf-8"),
+                    headers=headers_json,
+                    method="POST"
+                )
+                return call_erpnext_resiliently(opener, req, timeout=12)
+
+            res = None
+            last_emp_err = ""
+            try:
+                res = _post_emp(body)
+            except urllib.error.HTTPError as he:
+                last_emp_err = _extract_erp_http_error(he)
+                # Schema-safe fallback stripping optional link fields if blank Staging lacks those records yet
+                retry_body = dict(body)
+                for strip_group in (["user_id"], ["designation", "department", "reports_to"]):
+                    changed = False
+                    for k in strip_group:
+                        if k in retry_body:
+                            retry_body.pop(k, None)
+                            changed = True
+                    if not changed:
+                        continue
+                    try:
+                        res = _post_emp(retry_body)
+                        if res and res.status in [200, 201]:
+                            break
+                    except urllib.error.HTTPError as he2:
+                        last_emp_err = _extract_erp_http_error(he2) or last_emp_err
+            except Exception as ex:
+                last_emp_err = str(ex)
+
+            if res and res.status in [200, 201]:
                 try:
                     created_doc = json.loads(res.read().decode("utf-8")).get("data", {})
                     new_id = created_doc.get("name") or "New Employee"
@@ -3818,7 +3867,8 @@ def execute_tree_action(opener, action, payload):
                     return "success", f'Employee "{full_name}" ({new_id}) created on {get_server_display_name()}!'
                 except Exception:
                     return "success", f'Employee created successfully on {get_server_display_name()}!'
-            return "warning", f"ERPNext responded with HTTP {res.status}"
+            emp_label = f"{first_name} {last_name}".strip()
+            return "error", f'Could not create Employee "{emp_label}" on {get_server_display_name()}: {last_emp_err or "ERPNext rejected creation."}'
 
         elif action == "tree_refresh":
             return "success", f"Territory tree synchronized live from {get_server_display_name()}!"
