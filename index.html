@@ -5545,7 +5545,7 @@ const BASELINE_ERP_TERRITORIES = [];
         const name = t ? t.name : '';
         if (!name || name === 'All Territories') return;
         const detected = detectNodeProgram(t, parentMap, nodeMap);
-        if (detected === targetProg) {
+        if (detected === targetProg || detected === null) {
           allowedNames.add(name);
           // Propagate non-conflicting ancestor folders so tree root rendering never hides parent groups
           let anc = parentMap[name];
@@ -9787,7 +9787,12 @@ const BASELINE_ERP_TERRITORIES = [];
       }
     }
     if (!territoryTreeData || territoryTreeData.length === 0) {
-      container.innerHTML = '<div style="padding: 28px 18px; text-align: center; color: #64748B; font-size: 13px;">No territory data available in connected ERPNext DocType.</div>';
+      container.innerHTML = `
+        <div style="padding: 32px 18px; text-align: center; color: #64748B; font-size: 13px;">
+          <div style="margin-bottom: 12px;">No territory data available in connected ERPNext DocType.</div>
+          <button type="button" class="btn btn-sm btn-success" onclick="openTreeAddModal('All Territories')" style="font-size:12px; font-weight:700; padding:6px 14px;">+ Create First Territory / Folder</button>
+        </div>
+      `;
       return;
     }
 
