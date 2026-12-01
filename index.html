@@ -1106,6 +1106,58 @@
   .prog-selector-wrap.open .prog-selector-menu {
     display: block;
   }
+  .prog-selector-search-box {
+    padding: 7px 7px 5px 7px;
+    border-bottom: 1px solid #1E293B;
+    background: #0B1220;
+    position: relative;
+  }
+  .prog-selector-search-input {
+    width: 100%;
+    height: 30px;
+    background: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 0 26px 0 28px;
+    color: #F8FAFC;
+    font-size: 12px;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color 0.15s ease;
+  }
+  .prog-selector-search-input:focus {
+    border-color: #38BDF8;
+  }
+  .prog-selector-search-input::placeholder {
+    color: #64748B;
+  }
+  .prog-selector-search-icon {
+    position: absolute;
+    left: 15px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: #64748B;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+  }
+  .prog-selector-search-clear {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: #94A3B8;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 2px 4px;
+    display: none;
+    line-height: 1;
+  }
+  .prog-selector-search-clear:hover {
+    color: #FFFFFF;
+  }
   .prog-selector-list {
     max-height: 235px;
     overflow-y: auto;
@@ -3686,7 +3738,14 @@
           <span class="prog-selector-trigger-label" id="programSelectorLabel">Abbott Diabetes Care</span>
           <span class="prog-selector-chevron">&#9662;</span>
         </button>
-        <div class="prog-selector-menu" id="programSelectorMenu">
+        <div class="prog-selector-menu" id="programSelectorMenu" onclick="event.stopPropagation()">
+          <div class="prog-selector-search-box">
+            <span class="prog-selector-search-icon">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </span>
+            <input type="text" id="programSelectorSearchInput" class="prog-selector-search-input" placeholder="Search program..." autocomplete="off" oninput="filterProgramSelectorDropdown(this.value)" onkeydown="if(event.key==='Escape'){closeProgramSelectorMenu();}">
+            <button type="button" id="programSelectorSearchClear" class="prog-selector-search-clear" title="Clear search" onclick="clearProgramSelectorSearch(event)">&#10005;</button>
+          </div>
           <div class="prog-selector-list" id="programSelectorList"></div>
           <div class="prog-selector-footer">
             <button type="button" class="prog-add-row-btn" onclick="openNewProgramModal(event)">
@@ -5458,6 +5517,56 @@ const BASELINE_ERP_TERRITORIES = [];
 
   let deletedProgramNames = new Set();
   let programMetaByName = {};
+  let programSelectorAllOptions = [];
+  let programSelectorSearchQuery = '';
+
+  function normalizeProgramKey(name) {
+    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function getAllDropdownProgramNames() {
+    const sel = document.getElementById('programSelect');
+    if (sel && sel.options && sel.options.length > 0) {
+      return Array.from(sel.options).map(o => o.value).filter(v => v && v !== '__CREATE_NEW_PROGRAM__');
+    }
+    if (Array.isArray(programSelectorAllOptions) && programSelectorAllOptions.length > 0) {
+      return programSelectorAllOptions.slice();
+    }
+    return Object.keys(LIVE_DATA || {});
+  }
+
+  function findExistingProgramMatch(rawName, excludeName) {
+    const targetKey = normalizeProgramKey(rawName);
+    if (!targetKey) return null;
+    const excludeKey = excludeName ? normalizeProgramKey(excludeName) : '';
+    const existingList = getAllDropdownProgramNames();
+    for (let i = 0; i < existingList.length; i++) {
+      const candidate = existingList[i];
+      const candKey = normalizeProgramKey(candidate);
+      if (excludeKey && candKey === excludeKey) continue;
+      if (candKey === targetKey) return candidate;
+    }
+    return null;
+  }
+
+  function filterProgramSelectorDropdown(query) {
+    programSelectorSearchQuery = String(query || '');
+    const clearBtn = document.getElementById('programSelectorSearchClear');
+    if (clearBtn) clearBtn.style.display = programSelectorSearchQuery.trim() ? 'block' : 'none';
+    const sel = document.getElementById('programSelect');
+    const opts = getAllDropdownProgramNames();
+    renderProgramSelectorDropdown(opts, activeProgram || (sel ? sel.value : 'Abbott Diabetes Care'));
+  }
+
+  function clearProgramSelectorSearch(event) {
+    if (event) event.stopPropagation();
+    const inp = document.getElementById('programSelectorSearchInput');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    filterProgramSelectorDropdown('');
+  }
 
   function renderProgramSelectorDropdown(orderedPrograms, selectedProg) {
     const labelEl = document.getElementById('programSelectorLabel');
@@ -5465,11 +5574,20 @@ const BASELINE_ERP_TERRITORIES = [];
     const listEl = document.getElementById('programSelectorList');
     if (!listEl) return;
     listEl.innerHTML = '';
-    const progs = Array.isArray(orderedPrograms) ? orderedPrograms : [];
+    const allProgs = Array.isArray(orderedPrograms) ? orderedPrograms : [];
+    programSelectorAllOptions = allProgs.slice();
+    const q = (programSelectorSearchQuery || '').trim().toLowerCase();
+    const progs = q
+      ? allProgs.filter(pName => {
+          const meta = programMetaByName[pName] || {};
+          const abbr = String(meta.program_abbreviation || '').toLowerCase();
+          return String(pName || '').toLowerCase().includes(q) || (abbr && abbr.includes(q));
+        })
+      : allProgs;
     if (progs.length === 0) {
       const emptyEl = document.createElement('div');
-      emptyEl.style.cssText = 'padding:10px; font-size:12px; color:#94A3B8; font-style:italic; text-align:center;';
-      emptyEl.textContent = 'No programs available';
+      emptyEl.style.cssText = 'padding:12px 10px; font-size:12px; color:#94A3B8; font-style:italic; text-align:center;';
+      emptyEl.textContent = q ? `No program matching "${programSelectorSearchQuery.trim()}"` : 'No programs available';
       listEl.appendChild(emptyEl);
       return;
     }
@@ -5522,10 +5640,16 @@ const BASELINE_ERP_TERRITORIES = [];
     if (!wrap) return;
     const isOpening = !wrap.classList.contains('open');
     if (isOpening) {
+      programSelectorSearchQuery = '';
+      const searchInp = document.getElementById('programSelectorSearchInput');
+      const clearBtn = document.getElementById('programSelectorSearchClear');
+      if (searchInp) searchInp.value = '';
+      if (clearBtn) clearBtn.style.display = 'none';
       const sel = document.getElementById('programSelect');
-      const opts = sel ? Array.from(sel.options).map(o => o.value).filter(v => v && v !== '__CREATE_NEW_PROGRAM__') : Object.keys(LIVE_DATA || {});
+      const opts = getAllDropdownProgramNames();
       renderProgramSelectorDropdown(opts, activeProgram || (sel ? sel.value : 'Abbott Diabetes Care'));
       wrap.classList.add('open');
+      setTimeout(() => { if (searchInp) searchInp.focus(); }, 40);
     } else {
       wrap.classList.remove('open');
     }
@@ -12357,9 +12481,82 @@ const BASELINE_ERP_TERRITORIES = [];
     showToast(`Saving Sales Person "${newName}" to ERPNext...`, 'info', 2500);
   }
 
-  // --- MODAL: Add / Edit / Delete Program (Synced live to ERPNext Program DocType) ---
+  // --- MODAL: Add / Edit / Delete Program (Synced live to ERPNext Program storage + Duplicate Detector) ---
+  function useExistingProgramFromModal(existingName) {
+    if (!existingName) return;
+    closeNewProgramModal();
+    selectProgramFromDropdown(existingName);
+    showToast(`Switched to existing program "${existingName}".`, 'info', 2500);
+  }
+
+  function updateProgramDuplicateStatus() {
+    const mode = (document.getElementById('programModalMode') || {}).value || 'create';
+    const origName = ((document.getElementById('programModalOrigName') || {}).value || '').trim();
+    const nameInp = document.getElementById('newProgramNameInput');
+    const statusBox = document.getElementById('programDuplicateStatusBox');
+    const submitBtn = document.getElementById('programModalSubmitBtn');
+    const rawVal = nameInp ? nameInp.value.trim() : '';
+
+    if (!statusBox) return null;
+    if (!rawVal) {
+      statusBox.style.display = 'none';
+      statusBox.innerHTML = '';
+      if (nameInp) nameInp.style.borderColor = '#3F3F46';
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.style.opacity = '1';
+        submitBtn.style.cursor = 'pointer';
+      }
+      return null;
+    }
+
+    const duplicateMatch = findExistingProgramMatch(rawVal, mode === 'edit' ? origName : '');
+    if (duplicateMatch) {
+      statusBox.style.display = 'flex';
+      statusBox.style.background = 'rgba(239, 68, 68, 0.14)';
+      statusBox.style.border = '1px solid rgba(239, 68, 68, 0.45)';
+      statusBox.style.color = '#FCA5A5';
+      statusBox.innerHTML = '';
+
+      const msgSpan = document.createElement('span');
+      msgSpan.innerHTML = `<strong>Existing program:</strong> "${escapeHtml(duplicateMatch)}" is already in the dropdown. Search and select it instead.`;
+      statusBox.appendChild(msgSpan);
+
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.textContent = 'Use Existing';
+      useBtn.style.cssText = 'flex-shrink:0; background:#EF4444; color:#FFFFFF; border:none; border-radius:5px; padding:4px 9px; font-size:11px; font-weight:700; cursor:pointer;';
+      useBtn.onclick = () => useExistingProgramFromModal(duplicateMatch);
+      statusBox.appendChild(useBtn);
+
+      if (nameInp) nameInp.style.borderColor = '#EF4444';
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.style.opacity = '0.45';
+        submitBtn.style.cursor = 'not-allowed';
+      }
+      return duplicateMatch;
+    }
+
+    statusBox.style.display = 'flex';
+    statusBox.style.background = 'rgba(16, 185, 129, 0.12)';
+    statusBox.style.border = '1px solid rgba(16, 185, 129, 0.38)';
+    statusBox.style.color = '#6EE7B7';
+    statusBox.innerHTML = (mode === 'edit' && normalizeProgramKey(rawVal) === normalizeProgramKey(origName))
+      ? '<span>Ready to update this program.</span>'
+      : '<span><strong>New program</strong> — ready to save and add to the dropdown.</span>';
+    if (nameInp) nameInp.style.borderColor = '#10B981';
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.style.opacity = '1';
+      submitBtn.style.cursor = 'pointer';
+    }
+    return null;
+  }
+
   function openNewProgramModal(event) {
     if (event) event.stopPropagation();
+    const carriedQuery = (programSelectorSearchQuery || '').trim();
     closeProgramSelectorMenu();
     const modeInp = document.getElementById('programModalMode');
     const origInp = document.getElementById('programModalOrigName');
@@ -12371,8 +12568,9 @@ const BASELINE_ERP_TERRITORIES = [];
     if (origInp) origInp.value = '';
     if (titleEl) titleEl.textContent = 'New Program';
     if (btnEl) btnEl.textContent = 'Save Program';
-    if (nameInp) nameInp.value = '';
+    if (nameInp) nameInp.value = (carriedQuery && !findExistingProgramMatch(carriedQuery)) ? carriedQuery : '';
     if (abbrInp) abbrInp.value = '';
+    updateProgramDuplicateStatus();
     const overlay = document.getElementById('newProgramModalOverlay');
     if (overlay) overlay.classList.add('active');
     setTimeout(() => { if (nameInp) nameInp.focus(); }, 80);
@@ -12394,6 +12592,7 @@ const BASELINE_ERP_TERRITORIES = [];
     if (btnEl) btnEl.textContent = 'Save Changes';
     if (nameInp) nameInp.value = progName;
     if (abbrInp) abbrInp.value = meta.program_abbreviation || '';
+    updateProgramDuplicateStatus();
     const overlay = document.getElementById('newProgramModalOverlay');
     if (overlay) overlay.classList.add('active');
     setTimeout(() => { if (nameInp) nameInp.focus(); }, 80);
@@ -12413,6 +12612,12 @@ const BASELINE_ERP_TERRITORIES = [];
     const progAbbr = abbrInp ? abbrInp.value.trim() : '';
     if (!progName) {
       showToast('Please enter a Program Name!', 'error');
+      return;
+    }
+
+    const dupMatch = updateProgramDuplicateStatus();
+    if (dupMatch) {
+      showToast(`Program "${dupMatch}" already exists in the dropdown — search and select it instead.`, 'warning', 4500);
       return;
     }
 
@@ -17539,8 +17744,9 @@ const BASELINE_ERP_TERRITORIES = [];
         <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
           Program Name <span style="color:#EF4444;">*</span>
         </label>
-        <input type="text" id="newProgramNameInput" placeholder="e.g. Sanofi Consumer Health" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
-        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Syncs live with the ERPNext Program DocType.</div>
+        <input type="text" id="newProgramNameInput" placeholder="e.g. Sanofi Consumer Health" oninput="updateProgramDuplicateStatus()" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
+        <div id="programDuplicateStatusBox" style="display:none; margin-top:7px; padding:7px 10px; border-radius:6px; font-size:11.5px; line-height:1.4; align-items:center; justify-content:space-between; gap:8px;"></div>
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Syncs live with the ERPNext Program list. Duplicate names are detected automatically.</div>
       </div>
 
       <div>
