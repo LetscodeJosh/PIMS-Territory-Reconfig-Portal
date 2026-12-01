@@ -534,15 +534,19 @@
         baseManager = cand;
       }
     }
-    if (!baseManager && pt && pt.previousRep) {
-      baseManager = cleanRepDisplayName(pt.previousRep);
-    }
-    if (!baseManager && nextStatus === 'Active' && Array.isArray(archivedRecords)) {
-      const archMatch = archivedRecords.find(a => a.code === targetTerrCode || a.histCode === targetTerrCode || a.code === code || a.histCode === code);
-      const archRep = archMatch ? cleanRepDisplayName(archMatch.originalRep || archMatch.rep || archMatch.assignedRep) : '';
-      if (archRep && !/^unassigned/i.test(archRep) && !/^vacant/i.test(archRep) && !/^folder/i.test(archRep)) {
-        baseManager = archRep;
+
+    // Do NOT silently restore a previously removed/resigned MedRep when reactivating a Vacant or Inactive territory.
+    // Instead, prompt the SFE user to explicitly assign an active MedRep so ERPNext & HCP App remain 100% accurate.
+    if (nextStatus === 'Active' && !(treeNode && treeNode.is_group) && !baseManager) {
+      if (typeof showToast === 'function') {
+        showToast(`Please assign an active Territory Manager (MedRep) to set "${targetTerrCode}" to Active.`, 'info', 4000);
       }
+      if (window.activeEditorViewMode === 'grid' && pt && pt.recordId && typeof openEditModal === 'function') {
+        openEditModal(pt.recordId);
+      } else if (typeof openTreeEditModal === 'function') {
+        openTreeEditModal(targetTerrCode);
+      }
+      return;
     }
 
     let updatedManagerForErp = '';
@@ -552,6 +556,7 @@
         pt.operationalStatus = 'Active';
         pt.isActive = true;
         pt.isResigned = false;
+        pt.previousRep = '';
         pt.rep = baseManager || 'Unassigned Rep';
         pt.status = 'CHANGED';
       }
@@ -571,7 +576,7 @@
     } else if (nextStatus === 'Vacant') {
       updatedManagerForErp = '';
       if (pt) {
-        if (baseManager) pt.previousRep = baseManager;
+        pt.previousRep = '';
         pt.operationalStatus = 'Vacant';
         pt.isActive = true;
         pt.isResigned = false;
@@ -602,20 +607,21 @@
         });
       }
     } else {
-      // Inactive
-      updatedManagerForErp = baseManager ? `${baseManager} [RESIGNED]` : 'Unassigned Rep [RESIGNED]';
+      // Inactive — clear assigned manager in ERPNext (and HCP App) while preserving Inactive status in ERPNext
+      updatedManagerForErp = '';
       if (pt) {
-        if (baseManager) pt.previousRep = baseManager;
+        pt.previousRep = '';
         pt.operationalStatus = 'Inactive';
         pt.isActive = false;
         pt.isResigned = true;
-        pt.rep = updatedManagerForErp;
+        pt.rep = 'Unassigned Rep [INACTIVE]';
+        pt.userId = '';
         pt.status = 'CHANGED';
       }
       if (treeNode) {
         treeNode.operational_status = 'Inactive';
         treeNode.status = 'Inactive';
-        treeNode.territory_manager = updatedManagerForErp;
+        treeNode.territory_manager = '';
       }
       if (Array.isArray(archivedRecords) && !archivedRecords.find(a => a.code === targetTerrCode || a.histCode === targetTerrCode)) {
         archivedRecords.push({
