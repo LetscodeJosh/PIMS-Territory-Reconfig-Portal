@@ -7012,17 +7012,76 @@ const BASELINE_ERP_TERRITORIES = [];
         if (Array.isArray(liveDepartments)) LIVE_ERP_DEPARTMENTS = liveDepartments;
         if (Array.isArray(liveDesignations)) LIVE_ERP_DESIGNATIONS = liveDesignations;
         if (Array.isArray(livePrograms) && typeof rebuildProgramSelectOptions === 'function') {
+          const isNewProgSync = Boolean(
+            treeSync &&
+            treeSync.timestamp &&
+            treeSync.timestamp > lastProcessedTreeEventTs &&
+            (treeSync.action === 'program_create' || treeSync.action === 'program_edit' || treeSync.action === 'program_delete')
+          );
+          let desiredProgAfterSync = activeProgram;
+          let shouldSwitchProg = false;
+          if (isNewProgSync && window.pendingProgramAction) {
+            const pendProg = window.pendingProgramAction;
+            window.pendingProgramAction = null;
+            window.pendingCreatedProgramName = '';
+            if (treeSync.status === 'success') {
+              if (treeSync.action === 'program_create' && pendProg.name) {
+                deletedProgramNames.delete(pendProg.name.toLowerCase());
+                ensureProgramRegistered(pendProg.name);
+                programMetaByName[pendProg.name] = Object.assign({}, programMetaByName[pendProg.name] || {}, {
+                  name: pendProg.name,
+                  program_name: pendProg.name,
+                  program_abbreviation: pendProg.abbreviation || ''
+                });
+                desiredProgAfterSync = pendProg.name;
+                shouldSwitchProg = true;
+              } else if (treeSync.action === 'program_edit' && pendProg.name) {
+                const origN = pendProg.oldName || pendProg.name;
+                if (pendProg.name !== origN && LIVE_DATA[origN]) {
+                  LIVE_DATA[pendProg.name] = Object.assign({}, LIVE_DATA[origN], { territoryBranch: pendProg.name });
+                  delete LIVE_DATA[origN];
+                } else {
+                  ensureProgramRegistered(pendProg.name);
+                }
+                deletedProgramNames.delete(pendProg.name.toLowerCase());
+                if (pendProg.name.toLowerCase() !== origN.toLowerCase()) {
+                  deletedProgramNames.add(origN.toLowerCase());
+                }
+                programMetaByName[pendProg.name] = Object.assign({}, programMetaByName[origN] || {}, {
+                  name: pendProg.name,
+                  program_name: pendProg.name,
+                  program_abbreviation: pendProg.abbreviation || ''
+                });
+                desiredProgAfterSync = pendProg.name;
+                shouldSwitchProg = true;
+              } else if (treeSync.action === 'program_delete' && pendProg.name) {
+                deletedProgramNames.add(pendProg.name.toLowerCase());
+                delete LIVE_DATA[pendProg.name];
+                delete programMetaByName[pendProg.name];
+                if (activeProgram && activeProgram.toLowerCase() === pendProg.name.toLowerCase()) {
+                  const firstLive = livePrograms.map(p => (typeof p === 'string' ? p : (p && (p.program_name || p.name)))).find(pn => pn && pn.toLowerCase() !== pendProg.name.toLowerCase());
+                  const fallbackProg = firstLive || Object.keys(LIVE_DATA || {}).find(k => k.toLowerCase() !== pendProg.name.toLowerCase()) || 'Abbott Diabetes Care';
+                  desiredProgAfterSync = fallbackProg;
+                  shouldSwitchProg = true;
+                }
+              }
+            }
+          }
+
           const pendingNewProg = window.pendingCreatedProgramName || '';
           if (pendingNewProg && livePrograms.some(p => {
             const pn = typeof p === 'string' ? p : (p && (p.program_name || p.name));
             return pn && pn.toLowerCase() === pendingNewProg.toLowerCase();
           })) {
             window.pendingCreatedProgramName = '';
-            rebuildProgramSelectOptions(livePrograms, pendingNewProg);
-            activeProgram = pendingNewProg;
+            desiredProgAfterSync = pendingNewProg;
+            shouldSwitchProg = true;
+          }
+
+          rebuildProgramSelectOptions(livePrograms, desiredProgAfterSync);
+          if (shouldSwitchProg && desiredProgAfterSync) {
+            activeProgram = desiredProgAfterSync;
             if (typeof switchProgram === 'function') switchProgram();
-          } else {
-            rebuildProgramSelectOptions(livePrograms, activeProgram);
           }
         }
 
@@ -7226,7 +7285,19 @@ const BASELINE_ERP_TERRITORIES = [];
         // 6. Two-way server feedback toasts
         if (treeSync && treeSync.timestamp && treeSync.timestamp > lastProcessedTreeEventTs) {
           lastProcessedTreeEventTs = treeSync.timestamp;
-          showToast(treeSync.message, treeSync.status || 'info', 4500);
+          showToast(treeSync.message, treeSync.status || 'info', treeSync.status === 'error' ? 7000 : 4500);
+          if (treeSync.action === 'tree_add' && window.pendingCreatedTerritory) {
+            const pendTerr = window.pendingCreatedTerritory;
+            window.pendingCreatedTerritory = null;
+            if (treeSync.status === 'success' && pendTerr.name) {
+              registerNodeProgram(pendTerr.name, pendTerr.program || activeProgram);
+              if (pendTerr.mgr) registerSalesPersonProgram(pendTerr.mgr, pendTerr.program || activeProgram);
+            }
+          }
+          if ((treeSync.action === 'program_create' || treeSync.action === 'program_edit' || treeSync.action === 'program_delete') && window.pendingProgramAction) {
+            window.pendingProgramAction = null;
+            window.pendingCreatedProgramName = '';
+          }
           if (treeSync.action === 'sales_person_create' && window.pendingCreatedSalesPerson) {
             const pendSp = window.pendingCreatedSalesPerson;
             window.pendingCreatedSalesPerson = null;
@@ -9261,10 +9332,13 @@ const BASELINE_ERP_TERRITORIES = [];
     });
     if (Array.isArray(territoryTreeData)) {
       const progRoot = (LIVE_DATA[activeProgram] && LIVE_DATA[activeProgram].territoryBranch) ? LIVE_DATA[activeProgram].territoryBranch : '';
+      const allowedProgTerrs = typeof getProgramTerritoryNames === 'function' ? getProgramTerritoryNames(activeProgram) : null;
       territoryTreeData.forEach(t => {
-        if ((t.is_group == 1 || t.is_group === true) && typeof isNodeInProgram === 'function' && isNodeInProgram(t, activeProgram)) {
-          const nm = (t.name || t.territory_name || '').trim();
-          if (nm && nm !== 'All Territories' && nm !== progRoot) distSet.add(nm);
+        const nm = (t.name || t.territory_name || '').trim();
+        if ((t.is_group == 1 || t.is_group === true) && nm && nm !== 'All Territories' && nm !== progRoot) {
+          if (!allowedProgTerrs || allowedProgTerrs.has(nm)) {
+            distSet.add(nm);
+          }
         }
       });
     }
@@ -12314,20 +12388,17 @@ const BASELINE_ERP_TERRITORIES = [];
 
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
     if (mode === 'edit' && origName) {
-      if (progName !== origName && LIVE_DATA[origName]) {
-        LIVE_DATA[progName] = Object.assign({}, LIVE_DATA[origName], { territoryBranch: progName });
-        delete LIVE_DATA[origName];
-      } else {
-        ensureProgramRegistered(progName);
-      }
-      deletedProgramNames.delete(progName.toLowerCase());
-      if (progName.toLowerCase() !== origName.toLowerCase()) {
-        deletedProgramNames.add(origName.toLowerCase());
-      }
-      programMetaByName[progName] = Object.assign({}, programMetaByName[origName] || {}, { name: progName, program_name: progName, program_abbreviation: progAbbr });
-      window.pendingCreatedProgramName = progName;
-
       if (inStreamlit) {
+        // Strict Live ERPNext Source of Truth: wait for ERPNext confirmation before mutating Program dropdown!
+        const actionTs = Date.now();
+        window.pendingProgramAction = {
+          action: 'program_edit',
+          oldName: origName,
+          name: progName,
+          abbreviation: progAbbr,
+          timestamp: actionTs
+        };
+        window.pendingCreatedProgramName = progName;
         try {
           window.parent.postMessage({
             isStreamlitMessage: true,
@@ -12338,45 +12409,68 @@ const BASELINE_ERP_TERRITORIES = [];
               new_name: progName,
               program_name: progName,
               program_abbreviation: progAbbr,
-              timestamp: Date.now()
+              timestamp: actionTs
             }
           }, "*");
         } catch (_) {}
-      } else {
-        (async () => {
-          try {
-            if (progName !== origName) {
-              await fetch('/api/method/frappe.client.rename_doc', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({ doctype: 'Program', old_name: origName, new_name: progName })
-              });
-            }
-            await fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-              body: JSON.stringify({ program_name: progName, program_abbreviation: progAbbr })
-            });
-            showToast(`Program "${progName}" updated live in ERPNext!`, 'success');
-          } catch (err) {
-            showToast(`Program update error: ${err.message}`, 'error');
-          }
-        })();
+        closeNewProgramModal();
+        showToast(`Saving Program "${progName}" in ERPNext...`, 'info', 2500);
+        return;
       }
+
+      // Standalone/local desktop mode
+      (async () => {
+        try {
+          if (progName !== origName) {
+            await fetch('/api/method/frappe.client.rename_doc', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ doctype: 'Program', old_name: origName, new_name: progName })
+            });
+          }
+          const putRes = await fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ program_name: progName, program_abbreviation: progAbbr })
+          });
+          if (!putRes.ok) {
+            showToast(`ERPNext rejected updating Program "${progName}".`, 'error', 6000);
+            return;
+          }
+          if (progName !== origName && LIVE_DATA[origName]) {
+            LIVE_DATA[progName] = Object.assign({}, LIVE_DATA[origName], { territoryBranch: progName });
+            delete LIVE_DATA[origName];
+          } else {
+            ensureProgramRegistered(progName);
+          }
+          deletedProgramNames.delete(progName.toLowerCase());
+          if (progName.toLowerCase() !== origName.toLowerCase()) {
+            deletedProgramNames.add(origName.toLowerCase());
+          }
+          programMetaByName[progName] = Object.assign({}, programMetaByName[origName] || {}, { name: progName, program_name: progName, program_abbreviation: progAbbr });
+          rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
+          activeProgram = progName;
+          switchProgram();
+          showToast(`Program "${progName}" updated live in ERPNext!`, 'success');
+        } catch (err) {
+          showToast(`Program update error: ${err.message}`, 'error', 6000);
+        }
+      })();
       closeNewProgramModal();
-      rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
-      activeProgram = progName;
-      switchProgram();
-      showToast(`Saving Program "${progName}" in ERPNext...`, 'info', 2500);
       return;
     }
 
     // Create new Program
-    deletedProgramNames.delete(progName.toLowerCase());
-    ensureProgramRegistered(progName);
-    programMetaByName[progName] = { name: progName, program_name: progName, program_abbreviation: progAbbr };
-    window.pendingCreatedProgramName = progName;
     if (inStreamlit) {
+      // Strict Live ERPNext Source of Truth: NEVER add ghost programs to LIVE_DATA or the dropdown before ERPNext confirms!
+      const actionTs = Date.now();
+      window.pendingProgramAction = {
+        action: 'program_create',
+        name: progName,
+        abbreviation: progAbbr,
+        timestamp: actionTs
+      };
+      window.pendingCreatedProgramName = progName;
       try {
         window.parent.postMessage({
           isStreamlitMessage: true,
@@ -12385,14 +12479,11 @@ const BASELINE_ERP_TERRITORIES = [];
             action: "program_create",
             program_name: progName,
             program_abbreviation: progAbbr,
-            timestamp: Date.now()
+            timestamp: actionTs
           }
         }, "*");
       } catch (_) {}
       closeNewProgramModal();
-      rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
-      activeProgram = progName;
-      switchProgram();
       showToast(`Creating Program "${progName}" in ERPNext Program DocType...`, 'info', 2500);
     } else {
       fetch('/api/resource/Program', {
@@ -12401,14 +12492,17 @@ const BASELINE_ERP_TERRITORIES = [];
         body: JSON.stringify({ program_name: progName, ...(progAbbr ? { program_abbreviation: progAbbr } : {}) })
       }).then(res => {
         if (res.ok) {
+          deletedProgramNames.delete(progName.toLowerCase());
+          ensureProgramRegistered(progName);
+          programMetaByName[progName] = { name: progName, program_name: progName, program_abbreviation: progAbbr };
           rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
           activeProgram = progName;
           switchProgram();
           showToast(`Program "${progName}" created live in ERPNext Program DocType!`, 'success');
         } else {
-          showToast(`ERPNext rejected creating Program "${progName}".`, 'error');
+          showToast(`ERPNext rejected creating Program "${progName}".`, 'error', 6000);
         }
-      }).catch(err => showToast(`Program creation error: ${err.message}`, 'error'));
+      }).catch(err => showToast(`Program creation error: ${err.message}`, 'error', 6000));
       closeNewProgramModal();
     }
   }
@@ -12440,12 +12534,15 @@ const BASELINE_ERP_TERRITORIES = [];
     closeDeleteProgramModal();
     if (!progName) return;
 
-    deletedProgramNames.add(progName.toLowerCase());
-    delete LIVE_DATA[progName];
-    delete programMetaByName[progName];
-
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
     if (inStreamlit) {
+      // Strict Live ERPNext Source of Truth: wait for ERPNext confirmation before removing Program from dropdown!
+      const actionTs = Date.now();
+      window.pendingProgramAction = {
+        action: 'program_delete',
+        name: progName,
+        timestamp: actionTs
+      };
       try {
         window.parent.postMessage({
           isStreamlitMessage: true,
@@ -12454,31 +12551,34 @@ const BASELINE_ERP_TERRITORIES = [];
             action: "program_delete",
             program_name: progName,
             name: progName,
-            timestamp: Date.now()
+            timestamp: actionTs
           }
         }, "*");
       } catch (_) {}
       showToast(`Deleting Program "${progName}" from ERPNext Program DocType...`, 'info', 2500);
-    } else {
-      fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
-        method: 'DELETE',
-        headers: { 'Accept': 'application/json' }
-      }).then(res => {
-        if (res.ok || res.status === 404) {
-          showToast(`Program "${progName}" deleted from ERPNext!`, 'success');
-        } else {
-          showToast(`ERPNext prevented deleting Program "${progName}".`, 'error');
-        }
-      }).catch(err => showToast(`Delete error: ${err.message}`, 'error'));
+      return;
     }
 
-    const sel = document.getElementById('programSelect');
-    const fallbackProg = Object.keys(LIVE_DATA || {}).find(k => k.toLowerCase() !== progName.toLowerCase()) || 'Abbott Diabetes Care';
-    rebuildProgramSelectOptions([], activeProgram === progName ? fallbackProg : activeProgram);
-    if (activeProgram === progName && sel && sel.value) {
-      activeProgram = sel.value;
-      switchProgram();
-    }
+    fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
+      method: 'DELETE',
+      headers: { 'Accept': 'application/json' }
+    }).then(res => {
+      if (res.ok || res.status === 404) {
+        deletedProgramNames.add(progName.toLowerCase());
+        delete LIVE_DATA[progName];
+        delete programMetaByName[progName];
+        const sel = document.getElementById('programSelect');
+        const fallbackProg = Object.keys(LIVE_DATA || {}).find(k => k.toLowerCase() !== progName.toLowerCase()) || 'Abbott Diabetes Care';
+        rebuildProgramSelectOptions([], activeProgram === progName ? fallbackProg : activeProgram);
+        if (activeProgram === progName && sel && sel.value) {
+          activeProgram = sel.value;
+          switchProgram();
+        }
+        showToast(`Program "${progName}" deleted from ERPNext!`, 'success');
+      } else {
+        showToast(`ERPNext prevented deleting Program "${progName}".`, 'error', 6000);
+      }
+    }).catch(err => showToast(`Delete error: ${err.message}`, 'error', 6000));
   }
 
   async function submitNewSalesPerson() {
@@ -13153,9 +13253,17 @@ const BASELINE_ERP_TERRITORIES = [];
     }
 
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
-    registerNodeProgram(name, activeProgram);
-    if (mgr) {
-      registerSalesPersonProgram(rawMgrVal || mgr, activeProgram);
+    if (!inStreamlit) {
+      registerNodeProgram(name, activeProgram);
+      if (mgr) {
+        registerSalesPersonProgram(rawMgrVal || mgr, activeProgram);
+      }
+    } else {
+      window.pendingCreatedTerritory = {
+        name: name,
+        program: activeProgram,
+        mgr: rawMgrVal || mgr || ''
+      };
     }
 
     // Expand all ancestor nodes in tree so newly confirmed ERPNext territory is immediately visible on sync
