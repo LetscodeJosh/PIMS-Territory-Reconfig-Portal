@@ -1,3 +1,20 @@
+## [v.1.0.2 - UAT UI Enhancements, Inactive Persistence, Live Program Creator & Sales Person Edit Modal] - 2026-12-01
+
+### Key Enhancements & Fixes Applied
+- **Top Header Bar Versioning (`v.1.0.2`)**: Updated `#headerPortalVersionBadge`, `VERSION`, and `README.md` to `v.1.0.2`.
+- **`Inactive` Status Fix Across Territory Tree & Table Grid View (`app.py`, `index.html`)**:
+  - Persists `Inactive` / `Vacant` / `Active` in ERPNext's live `Comment` DocType using Frappe-sanitizer-proof plain-text tokens + `subject` with `frappe.desk.form.utils.add_comment` fallback so `Inactive` never reverts to `Vacant`.
+  - Synchronized Table Grid status resolution with live `treeNode` state and requires explicit MedRep selection when reactivating unassigned `Vacant`/`Inactive` slots.
+- **Dynamic Program Selector + Live ERPNext `Program` Creation (`app.py`, `secure_frappe_gateway.py`, `index.html`)**:
+  - Added `+ Create New Program...` in `#programSelect` (and a `+ New` header button) synced live to ERPNext's `Program` DocType with full portal functionality.
+- **Edit Territory Manager / Sales Person (`→` Open Link Modal) (`app.py`, `secure_frappe_gateway.py`, `index.html`)**:
+  - Added the `→` Open Link button beside Territory Manager inputs to open the native dark **Edit Territory Manager** modal with renameable Sales Person Name (synced to linked `Territory.territory_manager`), view-only Parent Sales Person, and editable District.
+- **Streamlined New Sales Person Modal & Clean Dark Parent Dropdown (`index.html`)**:
+  - Removed Employee, Commission Rate, and Sales Person Targets from the New Sales Person modal for clean usability.
+  - Redesigned the Parent Sales Person dropdown to a clean dark `Is Group = Yes` selector excluding `Sales Team`.
+
+---
+
 ## [v.1.0.1 - Institution Approval Live Sync, Grid Rename Sales Person Parity & Fast 1:1 HCP App Sync] - 2026-11-27
 
 ### Key Enhancements & Fixes Applied

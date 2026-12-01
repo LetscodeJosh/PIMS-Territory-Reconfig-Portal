@@ -1,8 +1,8 @@
-# PIMS Territory Reconfiguration Portal (v.1.0.1)
+# PIMS Territory Reconfiguration Portal (v.1.0.2)
 
 Welcome to the **PIMS Territory Reconfiguration Portal** repository. This enterprise web application allows Sales Force Effectiveness (SFE) Leads and District Managers to reconfigure territories, manage MedRep resignations, execute portfolio doctor handovers, and review institution proposals with 1:1 ERPNext masterlist synchronization.
 
-See [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) for the complete `v.1.0.1` release notes and active feature matrix.
+See [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) for the complete `v.1.0.2` release notes and active feature matrix.
 
 ---
 
@@ -10,7 +10,8 @@ See [`RELEASE_NOTES.md`](./RELEASE_NOTES.md) for the complete `v.1.0.1` release 
 
 | Version       | Track    | Date       | Git Tag   | Summary                                                                                                                                                                                                                                                                                                                                                                                            |
 | :------------ | :------- | :--------- | :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`v.1.0.1`** | Current  | 2026-11-27 | `v.1.0.1` | Live ERPNext Institution Approval `status` sync & HCP Nexus App propagation (`HCP Account` / `HCP` / `HCP Profile Submission`), Grid Edit territory rename `(CODE)` &rarr; `Sales Person` + `custom_user_id` 1:1 sync fix, zero-ghost Streamlit creation/bulk-add safeguards, 8-second live background polling, and `v.1.0.1` header version badge.                                                 |
+| **`v.1.0.2`** | Current  | 2026-12-01 | `v.1.0.2` | Fixed `Inactive` button persistence across Territory Tree & Table Grid View (Frappe-sanitizer-proof ERPNext Comment sync + `add_comment` fallback), dynamic Program selector with live ERPNext `Program` DocType creation, Territory Manager `→` Open Link Edit/Rename modal (view-only Parent Sales Person + District), streamlined New Sales Person modal, clean dark Parent Sales Person dropdown (`Is Group = Yes`, excluding `Sales Team`), and `v.1.0.2` header badge. |
+| **`v.1.0.1`** | Previous | 2026-11-27 | `v.1.0.1` | Live ERPNext Institution Approval `status` sync & HCP Nexus App propagation (`HCP Account` / `HCP` / `HCP Profile Submission`), Grid Edit territory rename `(CODE)` &rarr; `Sales Person` + `custom_user_id` 1:1 sync fix, zero-ghost Streamlit creation/bulk-add safeguards, 8-second live background polling, and `v.1.0.1` header version badge.                                                 |
 | **`v.1.0.0`** | Previous | 2026-11-26 | `v.1.0.0` | Strict live-only ERPNext dropdowns (zero hardcoded rosters, `localStorage` caches, or temporary `shared_territory_state.json`), GCP Staging Territory/Sales Person root bootstrap & Frappe CSRF handling, 1:1 HCP App MedRep availability sync (`territory_manager` + `custom_user_id`), and zero-hardcoded-dataset enforcement across all 11 ERPNext DocTypes.                                    |
 | **`v.0.1.3`** | Previous | 2026-11-20 | `v.0.1.3` | Authoritative live ERPNext territory deletion sync & auto-pruning of deleted records in `shared_territory_state.json`, with `pending_erp_sync` offline protection and top header `v.0.1.3` version badge.                                                                                                                                                                                        |
 | **`v.0.1.2`** | Previous | 2026-11-20 | `v.0.1.2` | Top header version badge, animated hamburger toggle, Sales Person `(CODE)` rename sync, subtree-preserving tree search, bidirectional Table Grid &harr; Tree View sync, dynamic Row Actions (`Vacant` / `Inactive` / `Transfer Doctor`), streamlined status confirmation modal, clearer Audit Trail, zero decorative icons, `Bulk Operation` & intelligent Bulk Rename, and cleaned Archive tab. |
@@ -67,7 +68,7 @@ PIMS-Territory-Reconfig-Portal/
 ├── index.html                              # Web app alias for hosting platforms
 ├── secure_frappe_gateway.py                # Cyber-grade Frappe API proxy & anti-BOLA/IDOR sentinel
 ├── .env.example                            # Production environment template
-├── VERSION                                 # Active standalone portal version tracker (v.1.0.1)
+├── VERSION                                 # Active standalone portal version tracker (v.1.0.2)
 ├── GCP_DEPLOYMENT_GUIDE.md                 # Complete GCP bare-metal deployment runbook
 ├── RELEASE_NOTES.md                        # Formal release notes & UAT changelog
 ├── .streamlit/
