@@ -4394,6 +4394,7 @@ def execute_tree_action(opener, action, payload):
 
             prog_backend = _resolve_live_program_backend(opener)
             b_mode = prog_backend.get("mode")
+            norm_new_prog = re.sub(r"\s+", " ", prog_name).strip().lower()
 
             # Mode 1: ERPNext stores Programs as a Select Custom Field (e.g., Territory-custom_account_or_program)
             if b_mode == "custom_field_select":
@@ -4401,13 +4402,15 @@ def execute_tree_action(opener, action, payload):
                 cur_opts = _read_custom_field_select_options(opener, cf_name)
                 if cur_opts is None:
                     return "error", f'Could not read options from ERPNext Custom Field "{cf_name}" on {get_server_display_name()}.'
-                if not any(o.lower() == prog_name.lower() for o in cur_opts):
-                    ok_w, res_w = _write_custom_field_select_options(opener, cf_name, cur_opts + [prog_name], headers_json)
-                    if not ok_w:
-                        return "error", f'Could not add Program "{prog_name}" to ERPNext field "{cf_name}" on {get_server_display_name()}: {res_w}'
-                    if not any(o.lower() == prog_name.lower() for o in res_w):
-                        return "error", f'ERPNext did not persist Program "{prog_name}" on field "{cf_name}".'
-                    cur_opts = res_w
+                existing_opt = next((o for o in cur_opts if re.sub(r"\s+", " ", o).strip().lower() == norm_new_prog), None)
+                if existing_opt:
+                    return "error", f'Program "{existing_opt}" already exists in the dropdown — search and select it instead.'
+                ok_w, res_w = _write_custom_field_select_options(opener, cf_name, cur_opts + [prog_name], headers_json)
+                if not ok_w:
+                    return "error", f'Could not add Program "{prog_name}" to ERPNext field "{cf_name}" on {get_server_display_name()}: {res_w}'
+                if not any(o.lower() == prog_name.lower() for o in res_w):
+                    return "error", f'ERPNext did not persist Program "{prog_name}" on field "{cf_name}".'
+                cur_opts = res_w
                 st.session_state["active_program"] = prog_name
                 st.session_state["live_programs"] = [{"name": o, "program_name": o, "program_abbreviation": ""} for o in cur_opts]
                 return "success", f'Program "{prog_name}" saved to ERPNext ({cf_name}) on {get_server_display_name()}!'
@@ -4416,6 +4419,16 @@ def execute_tree_action(opener, action, payload):
             if b_mode != "doctype":
                 diag = safe_str(prog_backend.get("diagnostics"))
                 return "error", f'ERPNext on {get_server_display_name()} has no live "Program" DocType installed ({diag}). Please confirm the ERPNext Program DocType name or Custom Field.'
+
+            # Server-side duplicate detector for live DocType mode
+            existing_live_progs = fetch_live_programs(opener)
+            if isinstance(existing_live_progs, list):
+                for lp in existing_live_progs:
+                    if not isinstance(lp, dict):
+                        continue
+                    lp_disp = safe_str(lp.get("program_name") or lp.get("name"))
+                    if lp_disp and re.sub(r"\s+", " ", lp_disp).strip().lower() == norm_new_prog:
+                        return "error", f'Program "{lp_disp}" already exists in the dropdown — search and select it instead.'
 
             target_dt = prog_backend.get("doctype") or "Program"
             q_dt = urllib.parse.quote(target_dt, safe="")
