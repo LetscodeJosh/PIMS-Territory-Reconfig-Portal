@@ -9607,57 +9607,68 @@ const BASELINE_ERP_TERRITORIES = [];
         }]
       };
 
-      programTerritories.unshift(newRecord);
-      selectedRowIndices.add(0);
-
-      // 1. Ensure district cluster exists in territoryTreeData and is promoted to group
-      const existingDistNode = territoryTreeData.find(t => t.name === rowDistrict || t.territory_name === rowDistrict);
-      if (existingDistNode) {
-        existingDistNode.is_group = 1;
-      } else {
-        territoryTreeData.push({
-          name: rowDistrict,
-          territory_name: rowDistrict,
-          parent_territory: progBranch,
-          is_group: 1,
-          territory_manager: '',
-          operational_status: 'Active',
-          status: 'Active',
-          custom_account_or_program: activeProgram,
-          program: activeProgram
-        });
+      if (typeof registerNodeProgram === 'function') {
+        registerNodeProgram(rowDistrict, activeProgram);
+        registerNodeProgram(code, activeProgram);
       }
-      if (typeof registerNodeProgram === 'function') registerNodeProgram(rowDistrict, activeProgram);
       if (typeof expandTreeAncestors === 'function') expandTreeAncestors(rowDistrict);
       else treeExpandedNodes.add(rowDistrict);
 
-      // 2. Add territory node to territoryTreeData
-      const existingTreeNode = territoryTreeData.find(t => t.name === code || t.territory_name === code);
-      if (existingTreeNode) {
-        existingTreeNode.parent_territory = rowDistrict;
-        existingTreeNode.territory_manager = assignedMgr;
-        existingTreeNode.operational_status = initialOpStatus;
-        existingTreeNode.status = initialOpStatus;
-        existingTreeNode.custom_district = resolvedAreaDist;
-        existingTreeNode.district = resolvedAreaDist;
-        existingTreeNode.custom_account_or_program = activeProgram;
-        existingTreeNode.program = activeProgram;
-      } else {
-        territoryTreeData.push({
-          name: code,
-          territory_name: code,
-          parent_territory: rowDistrict,
-          is_group: 0,
-          territory_manager: assignedMgr,
-          operational_status: initialOpStatus,
-          status: initialOpStatus,
-          custom_district: resolvedAreaDist,
-          district: resolvedAreaDist,
-          custom_account_or_program: activeProgram,
-          program: activeProgram
-        });
+      if (!isPortalInStreamlitMode()) {
+        programTerritories.unshift(newRecord);
+        selectedRowIndices.add(0);
+
+        // 1. Ensure district cluster exists in territoryTreeData and is promoted to group (standalone mode only)
+        const existingDistNode = territoryTreeData.find(t => t.name === rowDistrict || t.territory_name === rowDistrict);
+        if (existingDistNode) {
+          existingDistNode.is_group = 1;
+        } else {
+          territoryTreeData.push({
+            name: rowDistrict,
+            territory_name: rowDistrict,
+            parent_territory: progBranch,
+            is_group: 1,
+            territory_manager: '',
+            operational_status: 'Active',
+            status: 'Active',
+            custom_account_or_program: activeProgram,
+            program: activeProgram
+          });
+        }
+
+        // 2. Add territory node to territoryTreeData (standalone mode only)
+        const existingTreeNode = territoryTreeData.find(t => t.name === code || t.territory_name === code);
+        if (existingTreeNode) {
+          existingTreeNode.parent_territory = rowDistrict;
+          existingTreeNode.territory_manager = assignedMgr;
+          existingTreeNode.operational_status = initialOpStatus;
+          existingTreeNode.status = initialOpStatus;
+          existingTreeNode.custom_district = resolvedAreaDist;
+          existingTreeNode.district = resolvedAreaDist;
+          existingTreeNode.custom_account_or_program = activeProgram;
+          existingTreeNode.program = activeProgram;
+        } else {
+          territoryTreeData.push({
+            name: code,
+            territory_name: code,
+            parent_territory: rowDistrict,
+            is_group: 0,
+            territory_manager: assignedMgr,
+            operational_status: initialOpStatus,
+            status: initialOpStatus,
+            custom_district: resolvedAreaDist,
+            district: resolvedAreaDist,
+            custom_account_or_program: activeProgram,
+            program: activeProgram
+          });
+        }
+
+        if (LIVE_DATA[activeProgram] && Array.isArray(LIVE_DATA[activeProgram].territories)) {
+          if (!LIVE_DATA[activeProgram].territories.some(t => t.activeCode === code || t.histCode === code)) {
+            LIVE_DATA[activeProgram].territories.unshift(newRecord);
+          }
+        }
       }
-      if (typeof registerNodeProgram === 'function') registerNodeProgram(code, activeProgram);
 
       // 3. Ensure Sales Person record + District is registered locally (standalone mode only; Streamlit waits for live ERPNext truth)
       if (assignedMgr) {
@@ -9686,12 +9697,6 @@ const BASELINE_ERP_TERRITORIES = [];
             program: activeProgram
           });
           salesPersonListDirty = true;
-        }
-      }
-
-      if (LIVE_DATA[activeProgram] && Array.isArray(LIVE_DATA[activeProgram].territories)) {
-        if (!LIVE_DATA[activeProgram].territories.some(t => t.activeCode === code || t.histCode === code)) {
-          LIVE_DATA[activeProgram].territories.unshift(newRecord);
         }
       }
 
@@ -13131,9 +13136,10 @@ const BASELINE_ERP_TERRITORIES = [];
     );
     const parent = (rawParent === 'All Territories' && !isGroup && hasLiveProgBranch) ? progBranch : rawParent;
     const name = document.getElementById('treeAddNameInput').value.trim();
-    const mgr = cleanRepDisplayName(document.getElementById('treeAddManagerInput').value.trim());
+    const rawMgrVal = document.getElementById('treeAddManagerInput').value.trim();
+    const mgr = cleanRepDisplayName(rawMgrVal);
     const rawAddDist = document.getElementById('treeAddDistrictInput') ? document.getElementById('treeAddDistrictInput').value.trim() : '';
-    const terrDistrict = rawAddDist || (mgr && typeof getSalesPersonDistrict === 'function' ? getSalesPersonDistrict(mgr) : '');
+    const terrDistrict = rawAddDist || (mgr && typeof getSalesPersonDistrict === 'function' ? getSalesPersonDistrict(rawMgrVal || mgr) : '');
     const userAcc = document.getElementById('treeAddUserAccountInput') ? document.getElementById('treeAddUserAccountInput').value.trim() : '';
 
     if (!name) {
@@ -13146,13 +13152,57 @@ const BASELINE_ERP_TERRITORIES = [];
       return;
     }
 
+    const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
+    registerNodeProgram(name, activeProgram);
+    if (mgr) {
+      registerSalesPersonProgram(rawMgrVal || mgr, activeProgram);
+    }
+
+    // Expand all ancestor nodes in tree so newly confirmed ERPNext territory is immediately visible on sync
+    let currP = parent;
+    while (currP) {
+      treeExpandedNodes.add(currP);
+      const p = territoryTreeData.find(t => t.name === currP || t.territory_name === currP);
+      currP = (p && p.parent_territory) ? p.parent_territory : null;
+    }
+    selectedTreeNode = name;
+
+    if (inStreamlit) {
+      // Strict Live ERPNext Source of Truth: NEVER push unconfirmed ghost territories into UI/localStorage before ERPNext confirms!
+      try {
+        window.parent.postMessage({
+          isStreamlitMessage: true,
+          type: "streamlit:setComponentValue",
+          value: {
+            action: "tree_add",
+            territory_name: name,
+            parent_territory: parent,
+            is_group: isGroup,
+            territory_manager: rawMgrVal || mgr || "",
+            custom_district: terrDistrict || "",
+            district: terrDistrict || "",
+            area_district: terrDistrict || "",
+            custom_user_id: userAcc || "",
+            custom_account_or_program: activeProgram || "",
+            timestamp: Date.now()
+          }
+        }, "*");
+      } catch (_) {}
+      closeTreeAddModal();
+      tableCurrentPage = 1;
+      if (typeof clearFilterField === 'function') clearFilterField();
+      showToast(`Creating Territory "${name}" under "${parent}" in ERPNext...`, 'info', 2500);
+      return;
+    }
+
+    // Standalone/local desktop mode only: update local state & POST directly
     const initialStatus = mgr ? 'Active' : (isGroup ? 'Active' : 'Vacant');
     const newNode = {
       name: name,
       territory_name: name,
       parent_territory: parent,
       is_group: isGroup,
-      territory_manager: mgr || "",
+      territory_manager: rawMgrVal || mgr || "",
       custom_district: terrDistrict,
       district: terrDistrict,
       operational_status: initialStatus,
@@ -13160,36 +13210,26 @@ const BASELINE_ERP_TERRITORIES = [];
       custom_account_or_program: activeProgram,
       program: activeProgram
     };
-    registerNodeProgram(name, activeProgram);
-    if (mgr) {
-      registerSalesPersonProgram(mgr, activeProgram);
-      if (terrDistrict && Array.isArray(availableSalesPersons)) {
-        const spMatch = availableSalesPersons.find(s =>
-          s && (cleanRepDisplayName(s.sales_person_name || s.name).toLowerCase() === mgr.toLowerCase())
-        );
-        if (spMatch) {
-          spMatch.custom_district = terrDistrict;
-          spMatch.district = terrDistrict;
-          if (!isPortalInStreamlitMode()) {
-            try { localStorage.setItem('pims_stg_sales_persons_v1', JSON.stringify(availableSalesPersons)); } catch (_) {}
-          }
-        }
+    if (mgr && terrDistrict && Array.isArray(availableSalesPersons)) {
+      const spMatch = availableSalesPersons.find(s =>
+        s && (cleanRepDisplayName(s.sales_person_name || s.name).toLowerCase() === mgr.toLowerCase())
+      );
+      if (spMatch) {
+        spMatch.custom_district = terrDistrict;
+        spMatch.district = terrDistrict;
+        try { localStorage.setItem('pims_stg_sales_persons_v1', JSON.stringify(availableSalesPersons)); } catch (_) {}
       }
     }
 
     territoryTreeData.push(newNode);
-
-    // If parent node exists and is not marked group, upgrade to group so child sits cleanly
     const pNode = territoryTreeData.find(t => t.name === parent || t.territory_name === parent);
     if (pNode && !pNode.is_group) {
       pNode.is_group = 1;
     }
-
     try {
       localStorage.setItem('pims_stg_territory_tree_v1', JSON.stringify(territoryTreeData));
     } catch (_) {}
 
-    // Prepend to programTerritories so it is immediately visible on Page 1 at the top of the table grid list!
     const newRecordId = `REC-${name.replace(/[^A-Za-z0-9]/g, '_')}`;
     const newRow = {
       histCode: name,
@@ -13216,84 +13256,48 @@ const BASELINE_ERP_TERRITORIES = [];
       }]
     };
     programTerritories.unshift(newRow);
-
     if (LIVE_DATA[activeProgram] && Array.isArray(LIVE_DATA[activeProgram].territories)) {
       LIVE_DATA[activeProgram].territories.unshift(newRow);
     }
-
     try {
       localStorage.setItem('pims_stg_program_territories_' + activeProgram, JSON.stringify(programTerritories));
     } catch (_) {}
 
-    // Streamlit bidirectional dispatch (pass safe string instead of null)
-    if (isStreamlitActive || (window.parent && window.parent !== window)) {
-      try {
-        window.parent.postMessage({
-          isStreamlitMessage: true,
-          type: "streamlit:setComponentValue",
-          value: {
-            action: "tree_add",
-            territory_name: name,
-            parent_territory: parent,
-            is_group: isGroup,
-            territory_manager: mgr || "",
-            custom_district: terrDistrict || "",
-            district: terrDistrict || "",
-            area_district: terrDistrict || "",
-            custom_user_id: userAcc || "",
-            custom_account_or_program: activeProgram || "",
-            timestamp: Date.now()
-          }
-        }, "*");
-      } catch (_) {}
-    } else {
-      // Local desktop server direct API call
-      try {
-        const postBody = {
-          territory_name: name,
-          parent_territory: parent,
-          is_group: isGroup,
-          ...(mgr ? { territory_manager: mgr } : {}),
-          ...(terrDistrict ? { custom_district: terrDistrict } : {})
-        };
-        fetch('/api/resource/Territory', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-          body: JSON.stringify(postBody)
-        }).then(async res => {
-          if (res.ok) {
-            console.log(`[ERPNext] Created Territory ${name} online`);
-            showToast(`Territory "${name}" synced live to ERPNext!`, 'success');
-          }
-        }).catch(err => {
-          console.warn(`[ERPNext Sync Warning] ${err.message}`);
-        });
-      } catch (_) {}
-    }
+    try {
+      const postBody = {
+        territory_name: name,
+        parent_territory: parent,
+        is_group: isGroup,
+        ...(rawMgrVal || mgr ? { territory_manager: rawMgrVal || mgr } : {}),
+        ...(terrDistrict ? { custom_district: terrDistrict } : {})
+      };
+      fetch('/api/resource/Territory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(postBody)
+      }).then(async res => {
+        if (res.ok) {
+          console.log(`[ERPNext] Created Territory ${name} online`);
+          showToast(`Territory "${name}" synced live to ERPNext!`, 'success');
+        } else {
+          showToast(`ERPNext rejected creating Territory "${name}".`, 'error');
+        }
+      }).catch(err => {
+        console.warn(`[ERPNext Sync Warning] ${err.message}`);
+      });
+    } catch (_) {}
 
-    // Expand all ancestor nodes in tree so new child folder or territory is immediately visible
-    let currP = parent;
-    while (currP) {
-      treeExpandedNodes.add(currP);
-      const p = territoryTreeData.find(t => t.name === currP || t.territory_name === currP);
-      currP = (p && p.parent_territory) ? p.parent_territory : null;
-    }
-    selectedTreeNode = name;
     closeTreeAddModal();
-
-    // Reset pagination to page 1, clear active search filter, and highlight newly added record
     tableCurrentPage = 1;
     if (typeof clearFilterField === 'function') clearFilterField();
     if (typeof selectedRowIndices !== 'undefined') {
       selectedRowIndices.clear();
       selectedRowIndices.add(0);
     }
-
     renderTree();
     renderTable();
     renderRealignmentAndArchive();
     renderSummaryReport();
-    showToast(`Territory "${name}" created under "${parent}"!`);
   }
 
   // 2. EDIT

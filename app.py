@@ -1000,13 +1000,27 @@ def fetch_live_territories(opener):
     ]:
         try:
             fields = json.dumps(fields_list)
-            url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory?fields={urllib.parse.quote(fields)}&limit_page_length=2000"
-            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
-            res = call_erpnext_resiliently(opener, req, timeout=12)
-            data = json.loads(res.read().decode("utf-8")).get("data", [])
-            if isinstance(data, list):
-                merged = merge_shared_territories_into_list(data, is_live_erpnext=True)
-                return _hydrate_territory_status_from_comments(opener, merged)
+            all_rows = []
+            limit_start = 0
+            limit_page_length = 500
+            while True:
+                url = (
+                    f"{ERPNEXT_SERVER_URL}/api/resource/Territory"
+                    f"?fields={urllib.parse.quote(fields)}"
+                    f"&order_by=is_group%20desc,name%20asc"
+                    f"&limit_start={limit_start}&limit_page_length={limit_page_length}"
+                )
+                req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+                res = call_erpnext_resiliently(opener, req, timeout=12)
+                batch = json.loads(res.read().decode("utf-8")).get("data", [])
+                if not isinstance(batch, list):
+                    break
+                all_rows.extend(batch)
+                if len(batch) < limit_page_length:
+                    break
+                limit_start += limit_page_length
+            merged = merge_shared_territories_into_list(all_rows, is_live_erpnext=True)
+            return _hydrate_territory_status_from_comments(opener, merged)
         except Exception as e:
             print(f"[Streamlit Proxy] fetch_live_territories fallback with {fields_list}: {e}")
             continue
@@ -3168,8 +3182,6 @@ def execute_tree_action(opener, action, payload):
                 body["territory_manager"] = resolved_mgr
             if resolved_uid:
                 body["custom_user_id"] = resolved_uid
-            elif not resolved_mgr:
-                body["custom_user_id"] = ""
             if custom_prog:
                 body["custom_account_or_program"] = custom_prog
             if safe_str(custom_district):
@@ -3236,6 +3248,7 @@ def execute_tree_action(opener, action, payload):
                     form_data = urllib.parse.urlencode({
                         "doctype": "Territory",
                         "parent": tv_parent,
+                        "parent_territory": tv_parent,
                         "territory_name": t_name,
                         "is_group": str(int(is_group or 0)),
                         "is_root": "false"
@@ -3277,6 +3290,22 @@ def execute_tree_action(opener, action, payload):
                     last_err = _extract_erp_http_error(ins_he) or last_err
                 except Exception as ins_ex:
                     last_err = str(ins_ex) or last_err
+
+            # Strict Anti-Ghost Verification: confirm Territory actually exists on ERPNext before reporting success!
+            if success:
+                try:
+                    verify_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_name, safe='')}"
+                    v_res = call_erpnext_resiliently(opener, urllib.request.Request(verify_url, headers=headers_json), timeout=8)
+                    v_data = json.loads(v_res.read().decode("utf-8")).get("data")
+                    if not (v_res.status == 200 and isinstance(v_data, dict) and v_data.get("name")):
+                        success = False
+                        last_err = last_err or f"ERPNext did not persist Territory '{t_name}'."
+                except urllib.error.HTTPError as v_he:
+                    if v_he.code == 404:
+                        success = False
+                        last_err = last_err or f"ERPNext did not save Territory '{t_name}' (record not found after creation)."
+                except Exception:
+                    pass
 
             # Ensure critical HCP App MedRep sync fields (territory_manager, custom_user_id, custom_district) are applied even after fallback creation
             if success and (resolved_mgr or safe_str(custom_district) or resolved_uid):
