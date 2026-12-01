@@ -990,10 +990,12 @@ def _hydrate_territory_status_from_comments(opener, territories):
 
 def fetch_live_territories(opener):
     if not opener:
-        return []
+        return None
     for fields_list in [
         ["name", "territory_name", "parent_territory", "is_group", "territory_manager", "custom_user_id", "custom_account_or_program", "custom_district"],
         ["name", "territory_name", "parent_territory", "is_group", "territory_manager", "custom_user_id", "custom_account_or_program"],
+        ["name", "territory_name", "parent_territory", "is_group", "territory_manager", "custom_user_id", "custom_district"],
+        ["name", "territory_name", "parent_territory", "is_group", "territory_manager", "custom_user_id"],
         ["name", "territory_name", "parent_territory", "is_group", "territory_manager", "custom_district"],
         ["name", "territory_name", "parent_territory", "is_group", "territory_manager"],
         ["name", "territory_name", "parent_territory", "is_group"]
@@ -1024,7 +1026,7 @@ def fetch_live_territories(opener):
         except Exception as e:
             print(f"[Streamlit Proxy] fetch_live_territories fallback with {fields_list}: {e}")
             continue
-    return []
+    return None
 
 def fetch_live_sales_persons(opener):
     if not opener:
@@ -1131,39 +1133,94 @@ def fetch_live_designations(opener):
     return _fetch_live_doctype_names(opener, "Designation", limit=500)
 
 
-def fetch_live_programs(opener):
-    """Fetches live Programs directly from ERPNext Program DocType (returns [] if empty or absent)."""
+def _derive_program_abbreviation(prog_name):
+    """Generates a clean fallback abbreviation (e.g., 'Abbott Diabetes Care' -> 'ADC') when ERPNext requires program_abbreviation."""
+    clean = safe_str(prog_name)
+    if not clean:
+        return "PRG"
+    words = [w for w in re.split(r"[^A-Za-z0-9]+", clean) if w]
+    if len(words) >= 2:
+        initials = "".join(w[0].upper() for w in words[:8])
+        if len(initials) >= 2:
+            return initials
+    alnum = re.sub(r"[^A-Za-z0-9]+", "", clean).upper()
+    return (alnum[:8] if alnum else "PRG")
+
+
+def _inspect_program_doctype_meta(opener):
+    """Inspects live ERPNext Program DocType fields so program_create can satisfy mandatory fields cleanly."""
     if not opener:
         return []
+    headers_json = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
+    for meta_url in (
+        f"{ERPNEXT_SERVER_URL}/api/resource/DocType/Program",
+        f"{ERPNEXT_SERVER_URL}/api/method/frappe.desk.form.load.getdoctype?doctype=Program",
+    ):
+        try:
+            res = call_erpnext_resiliently(opener, urllib.request.Request(meta_url, headers=headers_json), timeout=8)
+            raw = json.loads(res.read().decode("utf-8"))
+            if isinstance(raw.get("data"), dict) and isinstance(raw["data"].get("fields"), list):
+                return raw["data"]["fields"]
+            docs = raw.get("docs")
+            if isinstance(docs, list):
+                for d in docs:
+                    if isinstance(d, dict) and d.get("name") == "Program" and isinstance(d.get("fields"), list):
+                        return d["fields"]
+        except Exception:
+            continue
+    return []
+
+
+def fetch_live_programs(opener):
+    """Fetches live Programs directly from ERPNext Program DocType with pagination (returns None on total error so prior valid cache is never clobbered)."""
+    if not opener:
+        return None
     for fields_list in [
+        ["name", "program_name", "program_abbreviation", "title", "program"],
         ["name", "program_name", "program_abbreviation"],
         ["name", "program_name"],
+        ["name", "title"],
+        ["name", "program"],
         ["name"]
     ]:
         try:
             fields = urllib.parse.quote(json.dumps(fields_list))
-            url = f"{ERPNEXT_SERVER_URL}/api/resource/Program?fields={fields}&order_by=name%20asc&limit_page_length=500"
-            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
-            res = call_erpnext_resiliently(opener, req, timeout=10)
-            rows = json.loads(res.read().decode("utf-8")).get("data", [])
-            if isinstance(rows, list):
-                out = []
-                seen = set()
-                for r in rows:
-                    if not isinstance(r, dict):
-                        continue
-                    pname = safe_str(r.get("program_name") or r.get("name"))
-                    if pname and pname.lower() not in seen:
-                        seen.add(pname.lower())
-                        out.append({
-                            "name": safe_str(r.get("name")) or pname,
-                            "program_name": pname,
-                            "program_abbreviation": safe_str(r.get("program_abbreviation"))
-                        })
-                return out
-        except Exception:
+            all_rows = []
+            limit_start = 0
+            limit_page_length = 500
+            while True:
+                url = (
+                    f"{ERPNEXT_SERVER_URL}/api/resource/Program"
+                    f"?fields={fields}&order_by=name%20asc"
+                    f"&limit_start={limit_start}&limit_page_length={limit_page_length}"
+                )
+                req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+                res = call_erpnext_resiliently(opener, req, timeout=10)
+                batch = json.loads(res.read().decode("utf-8")).get("data", [])
+                if not isinstance(batch, list):
+                    break
+                all_rows.extend(batch)
+                if len(batch) < limit_page_length:
+                    break
+                limit_start += limit_page_length
+            out = []
+            seen = set()
+            for r in all_rows:
+                if not isinstance(r, dict):
+                    continue
+                pname = safe_str(r.get("program_name") or r.get("title") or r.get("program") or r.get("name"))
+                if pname and pname.lower() not in seen:
+                    seen.add(pname.lower())
+                    out.append({
+                        "name": safe_str(r.get("name")) or pname,
+                        "program_name": pname,
+                        "program_abbreviation": safe_str(r.get("program_abbreviation"))
+                    })
+            return out
+        except Exception as e:
+            print(f"[Streamlit Proxy] fetch_live_programs fallback with {fields_list}: {e}")
             continue
-    return []
+    return None
 
 
 def fetch_live_hcp_accounts(opener):
@@ -3307,8 +3364,8 @@ def execute_tree_action(opener, action, payload):
                 except Exception:
                     pass
 
-            # Ensure critical HCP App MedRep sync fields (territory_manager, custom_user_id, custom_district) are applied even after fallback creation
-            if success and (resolved_mgr or safe_str(custom_district) or resolved_uid):
+            # Ensure critical HCP App MedRep sync fields (territory_manager, custom_user_id, custom_district, custom_account_or_program) are applied even after fallback creation
+            if success and (resolved_mgr or safe_str(custom_district) or resolved_uid or safe_str(custom_prog)):
                 extra_put = {}
                 if resolved_mgr:
                     extra_put["territory_manager"] = resolved_mgr
@@ -3316,6 +3373,8 @@ def execute_tree_action(opener, action, payload):
                     extra_put["custom_user_id"] = resolved_uid
                 if safe_str(custom_district):
                     extra_put["custom_district"] = safe_str(custom_district)
+                if safe_str(custom_prog):
+                    extra_put["custom_account_or_program"] = safe_str(custom_prog)
                 if extra_put:
                     put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_name, safe='')}"
                     try:
@@ -4090,9 +4149,30 @@ def execute_tree_action(opener, action, payload):
             if not prog_name:
                 return "error", "Program Name cannot be blank."
 
+            derived_abbr = prog_abbr or _derive_program_abbreviation(prog_name)
             created_prog = False
+            created_doc_name = ""
+            created_display_name = prog_name
+            created_abbr = prog_abbr
             last_prog_err = ""
-            # Check if Program already exists in ERPNext Program DocType
+
+            def _parse_created_program_resp(resp_obj):
+                try:
+                    raw_body = resp_obj.read().decode("utf-8")
+                    parsed = json.loads(raw_body) if raw_body else {}
+                    doc_obj = parsed.get("data") if isinstance(parsed.get("data"), dict) else (
+                        parsed.get("message") if isinstance(parsed.get("message"), dict) else {}
+                    )
+                    if isinstance(doc_obj, dict):
+                        d_name = safe_str(doc_obj.get("name"))
+                        d_disp = safe_str(doc_obj.get("program_name") or doc_obj.get("title") or doc_obj.get("program") or d_name)
+                        d_abbr = safe_str(doc_obj.get("program_abbreviation"))
+                        return d_name, d_disp, d_abbr
+                except Exception:
+                    pass
+                return "", "", ""
+
+            # Check if Program already exists in ERPNext Program DocType (exact name or program_name match)
             try:
                 chk_res = call_erpnext_resiliently(
                     opener,
@@ -4103,17 +4183,23 @@ def execute_tree_action(opener, action, payload):
                     timeout=8
                 )
                 if chk_res and chk_res.status == 200:
-                    return "success", f'Program "{prog_name}" already exists in ERPNext Program DocType and is now active!'
+                    d_name, d_disp, _ = _parse_created_program_resp(chk_res)
+                    if d_name:
+                        st.session_state["active_program"] = d_disp or prog_name
+                        return "success", f'Program "{d_disp or prog_name}" already exists in ERPNext Program DocType and is now active!'
             except Exception:
                 pass
 
-            candidate_bodies = [
-                {"program_name": prog_name, **({"program_abbreviation": prog_abbr} if prog_abbr else {})},
+            candidate_bodies = []
+            if prog_abbr:
+                candidate_bodies.append({"program_name": prog_name, "program_abbreviation": prog_abbr})
+            candidate_bodies.extend([
+                {"program_name": prog_name, "program_abbreviation": derived_abbr},
                 {"program_name": prog_name},
-                {"name": prog_name, "program_name": prog_name},
+                {"name": prog_name, "program_name": prog_name, "program_abbreviation": derived_abbr},
                 {"title": prog_name},
                 {"program": prog_name},
-            ]
+            ])
             for c_body in candidate_bodies:
                 try:
                     p_req = urllib.request.Request(
@@ -4124,22 +4210,91 @@ def execute_tree_action(opener, action, payload):
                     )
                     p_res = call_erpnext_resiliently(opener, p_req, timeout=12)
                     if p_res and p_res.status in [200, 201]:
+                        d_name, d_disp, d_abbr = _parse_created_program_resp(p_res)
+                        created_doc_name = d_name or prog_name
+                        created_display_name = d_disp or prog_name
+                        created_abbr = d_abbr or safe_str(c_body.get("program_abbreviation")) or prog_abbr
                         created_prog = True
                         break
                 except urllib.error.HTTPError as he:
                     err_txt = _extract_erp_http_error(he)
                     if "DuplicateEntryError" in err_txt:
+                        created_doc_name = prog_name
                         created_prog = True
                         break
                     last_prog_err = err_txt or last_prog_err
                 except Exception as ex:
                     last_prog_err = str(ex) or last_prog_err
 
+            # Dynamic Schema Fallback: inspect ERPNext Program DocType metadata for custom mandatory fields
+            if not created_prog:
+                meta_fields = _inspect_program_doctype_meta(opener)
+                if meta_fields:
+                    schema_body = {}
+                    live_company = ""
+                    for mf in meta_fields:
+                        if not isinstance(mf, dict):
+                            continue
+                        fn = safe_str(mf.get("fieldname"))
+                        ft = safe_str(mf.get("fieldtype"))
+                        reqd = int(mf.get("reqd") or 0)
+                        if not fn:
+                            continue
+                        if fn in ("program_name", "title", "program", "account_or_program", "program_title"):
+                            schema_body[fn] = prog_name
+                        elif fn in ("program_abbreviation", "abbreviation", "abbr", "program_code", "code") and (reqd or prog_abbr):
+                            schema_body[fn] = derived_abbr
+                        elif reqd and fn == "company":
+                            if not live_company:
+                                try:
+                                    c_res = call_erpnext_resiliently(
+                                        opener,
+                                        urllib.request.Request(
+                                            f"{ERPNEXT_SERVER_URL}/api/resource/Company?fields=%5B%22name%22%5D&limit_page_length=5",
+                                            headers=headers_json
+                                        ),
+                                        timeout=8
+                                    )
+                                    c_rows = json.loads(c_res.read().decode("utf-8")).get("data", [])
+                                    if isinstance(c_rows, list) and c_rows:
+                                        live_company = safe_str(c_rows[0].get("name"))
+                                except Exception:
+                                    pass
+                            if live_company:
+                                schema_body[fn] = live_company
+                        elif reqd and ft in ("Data", "Small Text") and fn not in schema_body:
+                            schema_body[fn] = prog_name
+                    if schema_body:
+                        try:
+                            s_res = call_erpnext_resiliently(
+                                opener,
+                                urllib.request.Request(
+                                    f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                                    data=json.dumps(schema_body).encode("utf-8"),
+                                    headers=headers_json,
+                                    method="POST"
+                                ),
+                                timeout=12
+                            )
+                            if s_res and s_res.status in [200, 201]:
+                                d_name, d_disp, d_abbr = _parse_created_program_resp(s_res)
+                                created_doc_name = d_name or prog_name
+                                created_display_name = d_disp or prog_name
+                                created_abbr = d_abbr or prog_abbr
+                                created_prog = True
+                        except urllib.error.HTTPError as he_s:
+                            err_s = _extract_erp_http_error(he_s)
+                            if "DuplicateEntryError" in err_s:
+                                created_doc_name = prog_name
+                                created_prog = True
+                            else:
+                                last_prog_err = err_s or last_prog_err
+                        except Exception as ex_s:
+                            last_prog_err = str(ex_s) or last_prog_err
+
             if not created_prog:
                 try:
-                    ins_doc = {"doctype": "Program", "program_name": prog_name}
-                    if prog_abbr:
-                        ins_doc["program_abbreviation"] = prog_abbr
+                    ins_doc = {"doctype": "Program", "program_name": prog_name, "program_abbreviation": derived_abbr}
                     ins_req = urllib.request.Request(
                         f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.insert",
                         data=urllib.parse.urlencode({"doc": json.dumps(ins_doc)}).encode("utf-8"),
@@ -4148,15 +4303,79 @@ def execute_tree_action(opener, action, payload):
                     )
                     ins_res = call_erpnext_resiliently(opener, ins_req, timeout=12)
                     if ins_res and ins_res.status in [200, 201]:
+                        d_name, d_disp, d_abbr = _parse_created_program_resp(ins_res)
+                        created_doc_name = d_name or prog_name
+                        created_display_name = d_disp or prog_name
+                        created_abbr = d_abbr or derived_abbr
                         created_prog = True
                 except urllib.error.HTTPError as he_i:
                     last_prog_err = _extract_erp_http_error(he_i) or last_prog_err
                 except Exception as ex_i:
                     last_prog_err = str(ex_i) or last_prog_err
 
+            # Strict Anti-Ghost Verification: confirm Program actually exists in ERPNext before reporting success!
             if created_prog:
-                st.session_state["active_program"] = prog_name
-                return "success", f'Program "{prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
+                verify_name = created_doc_name or prog_name
+                verified_in_erp = False
+                try:
+                    v_res = call_erpnext_resiliently(
+                        opener,
+                        urllib.request.Request(
+                            f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(verify_name, safe='')}",
+                            headers=headers_json
+                        ),
+                        timeout=8
+                    )
+                    if v_res and v_res.status == 200:
+                        vd_name, vd_disp, vd_abbr = _parse_created_program_resp(v_res)
+                        if vd_name:
+                            created_doc_name = vd_name
+                            created_display_name = vd_disp or created_display_name or prog_name
+                            created_abbr = vd_abbr or created_abbr
+                            verified_in_erp = True
+                except urllib.error.HTTPError as v_he:
+                    if v_he.code == 404:
+                        verified_in_erp = False
+                    else:
+                        last_prog_err = _extract_erp_http_error(v_he) or last_prog_err
+                except Exception as v_ex:
+                    last_prog_err = str(v_ex) or last_prog_err
+
+                if not verified_in_erp:
+                    # Secondary live list check in case ERPNext auto-named the Program differently
+                    live_check = fetch_live_programs(opener)
+                    if isinstance(live_check, list):
+                        for lp in live_check:
+                            if isinstance(lp, dict) and (
+                                safe_str(lp.get("program_name")).lower() == prog_name.lower()
+                                or safe_str(lp.get("name")).lower() == verify_name.lower()
+                            ):
+                                created_doc_name = safe_str(lp.get("name")) or verify_name
+                                created_display_name = safe_str(lp.get("program_name")) or prog_name
+                                created_abbr = safe_str(lp.get("program_abbreviation")) or created_abbr
+                                verified_in_erp = True
+                                break
+
+                if not verified_in_erp:
+                    created_prog = False
+                    last_prog_err = last_prog_err or f'ERPNext did not persist Program "{prog_name}" (record not found after creation).'
+
+            if created_prog:
+                st.session_state["active_program"] = created_display_name or prog_name
+                if isinstance(st.session_state.get("live_programs"), list):
+                    if not any(
+                        isinstance(p, dict) and (
+                            safe_str(p.get("name")).lower() == (created_doc_name or prog_name).lower()
+                            or safe_str(p.get("program_name")).lower() == (created_display_name or prog_name).lower()
+                        )
+                        for p in st.session_state["live_programs"]
+                    ):
+                        st.session_state["live_programs"].append({
+                            "name": created_doc_name or prog_name,
+                            "program_name": created_display_name or prog_name,
+                            "program_abbreviation": created_abbr or ""
+                        })
+                return "success", f'Program "{created_display_name or prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
             return "error", f'Could not create Program "{prog_name}" in ERPNext Program DocType on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
 
         elif action == "program_edit":
@@ -4202,7 +4421,13 @@ def execute_tree_action(opener, action, payload):
                     if he.code == 404 or "does not exist" in err_txt.lower() or "not found" in err_txt.lower():
                         # If default label didn't yet exist as a Program record in ERPNext, create the renamed Program directly
                         c_ok_fb = False
-                        for c_body in ({"program_name": new_prog, **({"program_abbreviation": prog_abbr} if prog_abbr else {})}, {"program_name": new_prog}, {"title": new_prog}):
+                        fb_abbr = prog_abbr or _derive_program_abbreviation(new_prog)
+                        for c_body in (
+                            {"program_name": new_prog, "program_abbreviation": fb_abbr},
+                            {"program_name": new_prog},
+                            {"title": new_prog},
+                            {"program": new_prog},
+                        ):
                             try:
                                 c_res = call_erpnext_resiliently(opener, urllib.request.Request(
                                     f"{ERPNEXT_SERVER_URL}/api/resource/Program",
@@ -4606,6 +4831,8 @@ if st.session_state.get("auth_response") and st.session_state["auth_response"].g
         st.session_state["live_sales_persons"] = fetch_live_sales_persons(st.session_state["opener"]) if st.session_state["opener"] else None
     if "live_institutions" not in st.session_state or st.session_state["live_institutions"] is None:
         st.session_state["live_institutions"] = fetch_live_institutions(st.session_state["opener"]) if st.session_state["opener"] else None
+    if "live_programs" not in st.session_state or st.session_state["live_programs"] is None:
+        st.session_state["live_programs"] = fetch_live_programs(st.session_state["opener"]) if st.session_state["opener"] else None
 else:
     if "live_territories" not in st.session_state:
         st.session_state["live_territories"] = None
