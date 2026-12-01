@@ -1050,6 +1050,166 @@
     color: #FFFFFF;
   }
 
+  /* Compact Interactive Program Selector (Add / Edit / Delete) */
+  .prog-selector-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .prog-selector-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 195px;
+    max-width: 240px;
+    height: 26px;
+    padding: 0 4px;
+    background: transparent;
+    border: none;
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    outline: none;
+    text-align: left;
+  }
+  .prog-selector-trigger-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .prog-selector-chevron {
+    font-size: 10px;
+    color: #94A3B8;
+    transition: transform 0.15s ease;
+    flex-shrink: 0;
+  }
+  .prog-selector-wrap.open .prog-selector-chevron {
+    transform: rotate(180deg);
+    color: #38BDF8;
+  }
+  .prog-selector-menu {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: -12px;
+    width: 276px;
+    background: #0F172A;
+    border: 1px solid #334155;
+    border-radius: 10px;
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.55);
+    z-index: 12000;
+    display: none;
+    overflow: hidden;
+  }
+  .prog-selector-wrap.open .prog-selector-menu {
+    display: block;
+  }
+  .prog-selector-list {
+    max-height: 235px;
+    overflow-y: auto;
+    padding: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: #475569 #0F172A;
+  }
+  .prog-selector-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.12s ease;
+    color: #E2E8F0;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .prog-selector-item:hover {
+    background: rgba(56, 189, 248, 0.12);
+  }
+  .prog-selector-item.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: #FFFFFF;
+  }
+  .prog-selector-item-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+  .prog-selector-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: transparent;
+    flex-shrink: 0;
+  }
+  .prog-selector-item.active .prog-selector-dot {
+    background: #38BDF8;
+  }
+  .prog-selector-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .prog-selector-item-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+  .prog-icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #94A3B8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: all 0.12s ease;
+  }
+  .prog-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #FFFFFF;
+    border-color: rgba(148, 163, 184, 0.3);
+  }
+  .prog-icon-btn.danger:hover {
+    background: rgba(239, 68, 68, 0.18);
+    color: #FCA5A5;
+    border-color: rgba(239, 68, 68, 0.4);
+  }
+  .prog-selector-footer {
+    border-top: 1px solid #1E293B;
+    padding: 6px;
+    background: #0B1220;
+  }
+  .prog-add-row-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #38BDF8;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.12s ease;
+  }
+  .prog-add-row-btn:hover {
+    background: rgba(56, 189, 248, 0.14);
+  }
+
   .header-action-btn {
     background: rgba(0, 102, 255, 0.25);
     border: 1px solid #38BDF8;
@@ -3515,15 +3675,26 @@
   <div class="header-controls">
     <div class="select-group" id="headerProgramGroup" style="display:none;">
       <label>Program:</label>
-      <div style="display:inline-flex; align-items:center; gap:6px;">
-        <select id="programSelect" onchange="switchProgram()">
-          <option value="Abbott Diabetes Care">Abbott Diabetes Care</option>
-          <option value="Bayer Consumer Health">Bayer Consumer Health</option>
-          <option value="RiteMed">RiteMed</option>
-          <option value="Vivaro">Vivaro</option>
-          <option value="__CREATE_NEW_PROGRAM__">+ Create New Program...</option>
-        </select>
-        <button type="button" id="btnAddNewProgramHeader" onclick="openNewProgramModal()" title="Create New Program in ERPNext Program DocType" style="height:30px; padding:0 9px; border-radius:6px; border:1px solid rgba(56,189,248,0.45); background:rgba(56,189,248,0.16); color:#E0F2FE; font-size:12px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">+ New</button>
+      <select id="programSelect" onchange="switchProgram()" style="display:none;">
+        <option value="Abbott Diabetes Care">Abbott Diabetes Care</option>
+        <option value="Bayer Consumer Health">Bayer Consumer Health</option>
+        <option value="RiteMed">RiteMed</option>
+        <option value="Vivaro">Vivaro</option>
+      </select>
+      <div class="prog-selector-wrap" id="programSelectorWrap">
+        <button type="button" class="prog-selector-trigger" id="programSelectorTrigger" onclick="toggleProgramSelectorMenu(event)" title="Switch, Add, Edit, or Delete Program">
+          <span class="prog-selector-trigger-label" id="programSelectorLabel">Abbott Diabetes Care</span>
+          <span class="prog-selector-chevron">&#9662;</span>
+        </button>
+        <div class="prog-selector-menu" id="programSelectorMenu">
+          <div class="prog-selector-list" id="programSelectorList"></div>
+          <div class="prog-selector-footer">
+            <button type="button" class="prog-add-row-btn" onclick="openNewProgramModal(event)">
+              <span style="font-size:14px; line-height:1;">+</span>
+              <span>Add New Program</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -5285,31 +5456,143 @@ const BASELINE_ERP_TERRITORIES = [];
     return null;
   }
 
+  let deletedProgramNames = new Set();
+  let programMetaByName = {};
+
+  function renderProgramSelectorDropdown(orderedPrograms, selectedProg) {
+    const labelEl = document.getElementById('programSelectorLabel');
+    if (labelEl) labelEl.textContent = selectedProg || 'Abbott Diabetes Care';
+    const listEl = document.getElementById('programSelectorList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    const progs = Array.isArray(orderedPrograms) ? orderedPrograms : [];
+    if (progs.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.style.cssText = 'padding:10px; font-size:12px; color:#94A3B8; font-style:italic; text-align:center;';
+      emptyEl.textContent = 'No programs available';
+      listEl.appendChild(emptyEl);
+      return;
+    }
+    progs.forEach(pName => {
+      const isAct = pName === selectedProg;
+      const row = document.createElement('div');
+      row.className = 'prog-selector-item' + (isAct ? ' active' : '');
+      row.onclick = () => selectProgramFromDropdown(pName);
+
+      const mainDiv = document.createElement('div');
+      mainDiv.className = 'prog-selector-item-main';
+      mainDiv.innerHTML = `<span class="prog-selector-dot"></span><span class="prog-selector-item-name" title="${escapeHtml(pName)}">${escapeHtml(pName)}</span>`;
+
+      const actDiv = document.createElement('div');
+      actDiv.className = 'prog-selector-item-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'prog-icon-btn';
+      editBtn.title = `Edit "${pName}"`;
+      editBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
+      editBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeProgramSelectorMenu();
+        openEditProgramModal(pName);
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'prog-icon-btn danger';
+      delBtn.title = `Delete "${pName}"`;
+      delBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+      delBtn.onclick = (e) => {
+        e.stopPropagation();
+        closeProgramSelectorMenu();
+        openDeleteProgramModal(pName);
+      };
+
+      actDiv.appendChild(editBtn);
+      actDiv.appendChild(delBtn);
+      row.appendChild(mainDiv);
+      row.appendChild(actDiv);
+      listEl.appendChild(row);
+    });
+  }
+
+  function toggleProgramSelectorMenu(event) {
+    if (event) event.stopPropagation();
+    const wrap = document.getElementById('programSelectorWrap');
+    if (!wrap) return;
+    const isOpening = !wrap.classList.contains('open');
+    if (isOpening) {
+      const sel = document.getElementById('programSelect');
+      const opts = sel ? Array.from(sel.options).map(o => o.value).filter(v => v && v !== '__CREATE_NEW_PROGRAM__') : Object.keys(LIVE_DATA || {});
+      renderProgramSelectorDropdown(opts, activeProgram || (sel ? sel.value : 'Abbott Diabetes Care'));
+      wrap.classList.add('open');
+    } else {
+      wrap.classList.remove('open');
+    }
+  }
+
+  function closeProgramSelectorMenu() {
+    const wrap = document.getElementById('programSelectorWrap');
+    if (wrap) wrap.classList.remove('open');
+  }
+
+  function selectProgramFromDropdown(progName) {
+    closeProgramSelectorMenu();
+    if (!progName) return;
+    ensureProgramRegistered(progName);
+    const sel = document.getElementById('programSelect');
+    if (sel) {
+      if (!Array.from(sel.options).some(o => o.value === progName)) {
+        const opt = document.createElement('option');
+        opt.value = progName;
+        opt.textContent = progName;
+        sel.appendChild(opt);
+      }
+      sel.value = progName;
+    }
+    const labelEl = document.getElementById('programSelectorLabel');
+    if (labelEl) labelEl.textContent = progName;
+    activeProgram = progName;
+    if (typeof switchProgram === 'function') switchProgram();
+  }
+
+  document.addEventListener('click', function(e) {
+    const wrap = document.getElementById('programSelectorWrap');
+    if (wrap && wrap.classList.contains('open') && !wrap.contains(e.target)) {
+      wrap.classList.remove('open');
+    }
+  });
+
   function rebuildProgramSelectOptions(liveProgramsList, selectProgramName) {
     const sel = document.getElementById('programSelect');
     if (!sel) return;
     const seen = new Set();
     const ordered = [];
-    const addProg = (pName) => {
+    const addProg = (pName, metaObj) => {
       const clean = String(pName || '').trim();
       if (!clean || clean === '__CREATE_NEW_PROGRAM__') return;
+      if (deletedProgramNames.has(clean.toLowerCase())) return;
       if (seen.has(clean.toLowerCase())) return;
       seen.add(clean.toLowerCase());
       ensureProgramRegistered(clean);
+      if (metaObj && typeof metaObj === 'object') {
+        programMetaByName[clean] = Object.assign({}, programMetaByName[clean] || {}, metaObj);
+      }
       ordered.push(clean);
     };
-    // Keep default core programs first for UAT continuity, then merge all live ERPNext Program records
-    ['Abbott Diabetes Care', 'Bayer Consumer Health', 'RiteMed', 'Vivaro'].forEach(addProg);
-    Object.keys(LIVE_DATA || {}).forEach(addProg);
+    ['Abbott Diabetes Care', 'Bayer Consumer Health', 'RiteMed', 'Vivaro'].forEach(p => addProg(p));
+    Object.keys(LIVE_DATA || {}).forEach(p => addProg(p));
     if (Array.isArray(liveProgramsList)) {
       liveProgramsList.forEach(p => {
         const pn = typeof p === 'string' ? p : (p && (p.program_name || p.name));
-        if (pn) addProg(pn);
+        if (pn) addProg(pn, typeof p === 'object' ? p : null);
       });
     }
     if (selectProgramName) addProg(selectProgramName);
 
-    const desired = selectProgramName || activeProgram || ordered[0] || 'Abbott Diabetes Care';
+    const desired = (selectProgramName && ordered.includes(selectProgramName))
+      ? selectProgramName
+      : (activeProgram && ordered.includes(activeProgram) ? activeProgram : (ordered[0] || 'Abbott Diabetes Care'));
     sel.innerHTML = '';
     ordered.forEach(pName => {
       const opt = document.createElement('option');
@@ -5317,16 +5600,12 @@ const BASELINE_ERP_TERRITORIES = [];
       opt.textContent = pName;
       sel.appendChild(opt);
     });
-    const createOpt = document.createElement('option');
-    createOpt.value = '__CREATE_NEW_PROGRAM__';
-    createOpt.textContent = '+ Create New Program...';
-    sel.appendChild(createOpt);
-
     if (ordered.includes(desired)) {
       sel.value = desired;
     } else if (ordered.length > 0) {
       sel.value = ordered[0];
     }
+    renderProgramSelectorDropdown(ordered, sel.value || desired);
   }
 
   function getNodeProgramMap() {
@@ -5737,6 +6016,8 @@ const BASELINE_ERP_TERRITORIES = [];
       ensureProgramRegistered(progSelect.value);
       activeProgram = progSelect.value;
     }
+    const selectorLbl = document.getElementById('programSelectorLabel');
+    if (selectorLbl) selectorLbl.textContent = activeProgram;
     const titleEl = document.getElementById('activeProgTitle');
     if (titleEl) titleEl.innerText = activeProgram;
 
@@ -11967,12 +12248,43 @@ const BASELINE_ERP_TERRITORIES = [];
     showToast(`Saving Sales Person "${newName}" to ERPNext...`, 'info', 2500);
   }
 
-  // --- MODAL: New Program (Creates live record in ERPNext Program DocType) ---
-  function openNewProgramModal() {
+  // --- MODAL: Add / Edit / Delete Program (Synced live to ERPNext Program DocType) ---
+  function openNewProgramModal(event) {
+    if (event) event.stopPropagation();
+    closeProgramSelectorMenu();
+    const modeInp = document.getElementById('programModalMode');
+    const origInp = document.getElementById('programModalOrigName');
+    const titleEl = document.getElementById('programModalTitle');
+    const btnEl = document.getElementById('programModalSubmitBtn');
     const nameInp = document.getElementById('newProgramNameInput');
     const abbrInp = document.getElementById('newProgramAbbrInput');
+    if (modeInp) modeInp.value = 'create';
+    if (origInp) origInp.value = '';
+    if (titleEl) titleEl.textContent = 'New Program';
+    if (btnEl) btnEl.textContent = 'Save Program';
     if (nameInp) nameInp.value = '';
     if (abbrInp) abbrInp.value = '';
+    const overlay = document.getElementById('newProgramModalOverlay');
+    if (overlay) overlay.classList.add('active');
+    setTimeout(() => { if (nameInp) nameInp.focus(); }, 80);
+  }
+
+  function openEditProgramModal(progName) {
+    if (!progName) return;
+    closeProgramSelectorMenu();
+    const modeInp = document.getElementById('programModalMode');
+    const origInp = document.getElementById('programModalOrigName');
+    const titleEl = document.getElementById('programModalTitle');
+    const btnEl = document.getElementById('programModalSubmitBtn');
+    const nameInp = document.getElementById('newProgramNameInput');
+    const abbrInp = document.getElementById('newProgramAbbrInput');
+    const meta = programMetaByName[progName] || {};
+    if (modeInp) modeInp.value = 'edit';
+    if (origInp) origInp.value = progName;
+    if (titleEl) titleEl.textContent = 'Edit Program';
+    if (btnEl) btnEl.textContent = 'Save Changes';
+    if (nameInp) nameInp.value = progName;
+    if (abbrInp) abbrInp.value = meta.program_abbreviation || '';
     const overlay = document.getElementById('newProgramModalOverlay');
     if (overlay) overlay.classList.add('active');
     setTimeout(() => { if (nameInp) nameInp.focus(); }, 80);
@@ -11984,6 +12296,8 @@ const BASELINE_ERP_TERRITORIES = [];
   }
 
   function submitNewProgram() {
+    const mode = (document.getElementById('programModalMode') || {}).value || 'create';
+    const origName = ((document.getElementById('programModalOrigName') || {}).value || '').trim();
     const nameInp = document.getElementById('newProgramNameInput');
     const abbrInp = document.getElementById('newProgramAbbrInput');
     const progName = nameInp ? nameInp.value.trim() : '';
@@ -11993,9 +12307,70 @@ const BASELINE_ERP_TERRITORIES = [];
       return;
     }
 
-    ensureProgramRegistered(progName);
-    window.pendingCreatedProgramName = progName;
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
+    if (mode === 'edit' && origName) {
+      if (progName !== origName && LIVE_DATA[origName]) {
+        LIVE_DATA[progName] = Object.assign({}, LIVE_DATA[origName], { territoryBranch: progName });
+        delete LIVE_DATA[origName];
+      } else {
+        ensureProgramRegistered(progName);
+      }
+      deletedProgramNames.delete(progName.toLowerCase());
+      if (progName.toLowerCase() !== origName.toLowerCase()) {
+        deletedProgramNames.add(origName.toLowerCase());
+      }
+      programMetaByName[progName] = Object.assign({}, programMetaByName[origName] || {}, { name: progName, program_name: progName, program_abbreviation: progAbbr });
+      window.pendingCreatedProgramName = progName;
+
+      if (inStreamlit) {
+        try {
+          window.parent.postMessage({
+            isStreamlitMessage: true,
+            type: "streamlit:setComponentValue",
+            value: {
+              action: "program_edit",
+              old_name: origName,
+              new_name: progName,
+              program_name: progName,
+              program_abbreviation: progAbbr,
+              timestamp: Date.now()
+            }
+          }, "*");
+        } catch (_) {}
+      } else {
+        (async () => {
+          try {
+            if (progName !== origName) {
+              await fetch('/api/method/frappe.client.rename_doc', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({ doctype: 'Program', old_name: origName, new_name: progName })
+              });
+            }
+            await fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+              body: JSON.stringify({ program_name: progName, program_abbreviation: progAbbr })
+            });
+            showToast(`Program "${progName}" updated live in ERPNext!`, 'success');
+          } catch (err) {
+            showToast(`Program update error: ${err.message}`, 'error');
+          }
+        })();
+      }
+      closeNewProgramModal();
+      rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
+      activeProgram = progName;
+      switchProgram();
+      showToast(`Saving Program "${progName}" in ERPNext...`, 'info', 2500);
+      return;
+    }
+
+    // Create new Program
+    deletedProgramNames.delete(progName.toLowerCase());
+    ensureProgramRegistered(progName);
+    programMetaByName[progName] = { name: progName, program_name: progName, program_abbreviation: progAbbr };
+    window.pendingCreatedProgramName = progName;
     if (inStreamlit) {
       try {
         window.parent.postMessage({
@@ -12010,7 +12385,7 @@ const BASELINE_ERP_TERRITORIES = [];
         }, "*");
       } catch (_) {}
       closeNewProgramModal();
-      rebuildProgramSelectOptions([{ program_name: progName }], progName);
+      rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
       activeProgram = progName;
       switchProgram();
       showToast(`Creating Program "${progName}" in ERPNext Program DocType...`, 'info', 2500);
@@ -12021,7 +12396,7 @@ const BASELINE_ERP_TERRITORIES = [];
         body: JSON.stringify({ program_name: progName, ...(progAbbr ? { program_abbreviation: progAbbr } : {}) })
       }).then(res => {
         if (res.ok) {
-          rebuildProgramSelectOptions([{ program_name: progName }], progName);
+          rebuildProgramSelectOptions([{ program_name: progName, program_abbreviation: progAbbr }], progName);
           activeProgram = progName;
           switchProgram();
           showToast(`Program "${progName}" created live in ERPNext Program DocType!`, 'success');
@@ -12030,6 +12405,74 @@ const BASELINE_ERP_TERRITORIES = [];
         }
       }).catch(err => showToast(`Program creation error: ${err.message}`, 'error'));
       closeNewProgramModal();
+    }
+  }
+
+  function openDeleteProgramModal(progName) {
+    if (!progName) return;
+    const sel = document.getElementById('programSelect');
+    const remainingCount = sel ? Array.from(sel.options).filter(o => o.value && o.value !== '__CREATE_NEW_PROGRAM__').length : Object.keys(LIVE_DATA || {}).length;
+    if (remainingCount <= 1) {
+      showToast('At least one Program must remain active in the portal.', 'warning');
+      return;
+    }
+    const targetInp = document.getElementById('deleteProgramTargetName');
+    const labelEl = document.getElementById('deleteProgramDisplayName');
+    if (targetInp) targetInp.value = progName;
+    if (labelEl) labelEl.textContent = progName;
+    const overlay = document.getElementById('deleteProgramModalOverlay');
+    if (overlay) overlay.classList.add('active');
+  }
+
+  function closeDeleteProgramModal() {
+    const overlay = document.getElementById('deleteProgramModalOverlay');
+    if (overlay) overlay.classList.remove('active');
+  }
+
+  function confirmDeleteProgram() {
+    const targetInp = document.getElementById('deleteProgramTargetName');
+    const progName = targetInp ? targetInp.value.trim() : '';
+    closeDeleteProgramModal();
+    if (!progName) return;
+
+    deletedProgramNames.add(progName.toLowerCase());
+    delete LIVE_DATA[progName];
+    delete programMetaByName[progName];
+
+    const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
+    if (inStreamlit) {
+      try {
+        window.parent.postMessage({
+          isStreamlitMessage: true,
+          type: "streamlit:setComponentValue",
+          value: {
+            action: "program_delete",
+            program_name: progName,
+            name: progName,
+            timestamp: Date.now()
+          }
+        }, "*");
+      } catch (_) {}
+      showToast(`Deleting Program "${progName}" from ERPNext Program DocType...`, 'info', 2500);
+    } else {
+      fetch(`/api/resource/Program/${encodeURIComponent(progName)}`, {
+        method: 'DELETE',
+        headers: { 'Accept': 'application/json' }
+      }).then(res => {
+        if (res.ok || res.status === 404) {
+          showToast(`Program "${progName}" deleted from ERPNext!`, 'success');
+        } else {
+          showToast(`ERPNext prevented deleting Program "${progName}".`, 'error');
+        }
+      }).catch(err => showToast(`Delete error: ${err.message}`, 'error'));
+    }
+
+    const sel = document.getElementById('programSelect');
+    const fallbackProg = Object.keys(LIVE_DATA || {}).find(k => k.toLowerCase() !== progName.toLowerCase()) || 'Abbott Diabetes Care';
+    rebuildProgramSelectOptions([], activeProgram === progName ? fallbackProg : activeProgram);
+    if (activeProgram === progName && sel && sel.value) {
+      activeProgram = sel.value;
+      switchProgram();
     }
   }
 
@@ -16930,25 +17373,28 @@ const BASELINE_ERP_TERRITORIES = [];
 </div>
 
 <!-- ========================================================================= -->
-<!-- MODAL: Create New Program (Syncs directly to ERPNext Program DocType)     -->
+<!-- MODAL: Add / Edit Program (Syncs directly to ERPNext Program DocType)     -->
 <!-- ========================================================================= -->
 <div class="modal-overlay" id="newProgramModalOverlay" style="z-index: 10003;">
-  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:480px; width:100%; border-radius:12px; padding:24px; box-shadow:0 24px 64px rgba(0,0,0,0.78);">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #27272A; padding-bottom:12px;">
-      <div style="display:flex; align-items:center; gap:10px;">
+  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:460px; width:100%; border-radius:12px; padding:22px; box-shadow:0 24px 64px rgba(0,0,0,0.78);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:1px solid #27272A; padding-bottom:11px;">
+      <div style="display:flex; align-items:center; gap:9px;">
         <span style="color:#A1A1AA; font-size:12px; font-weight:600;">Program &gt;</span>
-        <h3 style="font-size:16px; font-weight:800; color:#FFFFFF; margin:0;">New Program</h3>
+        <h3 id="programModalTitle" style="font-size:15.5px; font-weight:800; color:#FFFFFF; margin:0;">New Program</h3>
       </div>
       <button type="button" onclick="closeNewProgramModal()" style="background:none; border:none; color:#A1A1AA; font-size:18px; cursor:pointer; line-height:1;">✕</button>
     </div>
+
+    <input type="hidden" id="programModalMode" value="create">
+    <input type="hidden" id="programModalOrigName" value="">
 
     <div style="display:flex; flex-direction:column; gap:14px;">
       <div>
         <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
           Program Name <span style="color:#EF4444;">*</span>
         </label>
-        <input type="text" id="newProgramNameInput" placeholder="e.g. Sanofi Consumer Health" style="width:100%; height:38px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
-        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Creates a new live Program record in ERPNext Program DocType and enables it in the portal.</div>
+        <input type="text" id="newProgramNameInput" placeholder="e.g. Sanofi Consumer Health" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Syncs live with the ERPNext Program DocType.</div>
       </div>
 
       <div>
@@ -16959,12 +17405,36 @@ const BASELINE_ERP_TERRITORIES = [];
       </div>
     </div>
 
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:22px; border-top:1px solid #27272A; padding-top:16px;">
-      <button type="button" onclick="closeNewProgramModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 16px; border-radius:6px; cursor:pointer;">
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; border-top:1px solid #27272A; padding-top:14px;">
+      <button type="button" onclick="closeNewProgramModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 15px; border-radius:6px; cursor:pointer;">
         Cancel
       </button>
-      <button type="button" onclick="submitNewProgram()" style="background:#FFFFFF; border:none; color:#0F172A; font-size:12.5px; font-weight:700; padding:7px 20px; border-radius:6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.3);">
+      <button type="button" id="programModalSubmitBtn" onclick="submitNewProgram()" style="background:#FFFFFF; border:none; color:#0F172A; font-size:12.5px; font-weight:700; padding:7px 18px; border-radius:6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.3);">
         Save Program
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODAL: Delete Program Confirmation (Synced to ERPNext Program DocType)    -->
+<!-- ========================================================================= -->
+<div class="modal-overlay" id="deleteProgramModalOverlay" style="z-index: 10004;">
+  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:420px; width:100%; border-radius:12px; padding:22px; box-shadow:0 24px 64px rgba(0,0,0,0.8);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid #27272A; padding-bottom:10px;">
+      <h3 style="font-size:15px; font-weight:800; color:#FCA5A5; margin:0;">Delete Program</h3>
+      <button type="button" onclick="closeDeleteProgramModal()" style="background:none; border:none; color:#A1A1AA; font-size:18px; cursor:pointer; line-height:1;">✕</button>
+    </div>
+    <input type="hidden" id="deleteProgramTargetName" value="">
+    <div style="font-size:12.5px; color:#D4D4D8; line-height:1.5; margin-bottom:18px;">
+      Delete <strong id="deleteProgramDisplayName" style="color:#FFFFFF;"></strong> from the Program Selector and ERPNext <code style="color:#93C5FD;">Program</code> DocType?
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button type="button" onclick="closeDeleteProgramModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 15px; border-radius:6px; cursor:pointer;">
+        Cancel
+      </button>
+      <button type="button" onclick="confirmDeleteProgram()" style="background:#DC2626; border:none; color:#FFFFFF; font-size:12.5px; font-weight:700; padding:7px 18px; border-radius:6px; cursor:pointer;">
+        Delete
       </button>
     </div>
   </div>
