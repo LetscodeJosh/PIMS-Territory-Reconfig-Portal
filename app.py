@@ -854,6 +854,90 @@ def verify_erpnext_credentials(usr, pwd, client_failed_attempts=0):
         }
     }, opener
 
+def _post_territory_status_comment(opener, terr_name, target_status, headers_json, reason=""):
+    """Persists authoritative Territory operational status (Active/Vacant/Inactive) in ERPNext Comment DocType."""
+    clean_name = safe_str(terr_name)
+    clean_status = safe_str(target_status)
+    if not opener or not clean_name or clean_status not in ("Active", "Vacant", "Inactive"):
+        return
+    try:
+        meta_json = json.dumps({"status": clean_status, "reason": safe_str(reason)})
+        content = f"<p><strong>[PIMS Territory Status]</strong> Status set to <b>{clean_status}</b>{(' — ' + safe_str(reason)) if reason else ''}.</p><!--PIMS_TERR_STATUS:{meta_json}-->"
+        com_body = json.dumps({
+            "doctype": "Comment",
+            "comment_type": "Comment",
+            "reference_doctype": "Territory",
+            "reference_name": clean_name,
+            "content": content
+        }).encode("utf-8")
+        com_req = urllib.request.Request(
+            f"{ERPNEXT_SERVER_URL}/api/resource/Comment",
+            data=com_body,
+            headers=headers_json,
+            method="POST"
+        )
+        call_erpnext_resiliently(opener, com_req, timeout=8)
+    except Exception as ex:
+        print(f"[Territory Status Comment Notice] {clean_name} -> {clean_status}: {ex}")
+
+
+def _hydrate_territory_status_from_comments(opener, territories):
+    """Hydrates live Inactive/Vacant/Active status from ERPNext Territory DocType + Comment DocType (zero local JSON)."""
+    if not isinstance(territories, list) or not territories or not opener:
+        return territories
+    comment_status_map = {}
+    try:
+        c_fields = urllib.parse.quote(json.dumps(["reference_name", "content", "creation"]))
+        c_filters = urllib.parse.quote(json.dumps([
+            ["Comment", "reference_doctype", "=", "Territory"],
+            ["Comment", "comment_type", "=", "Comment"]
+        ]))
+        c_url = f"{ERPNEXT_SERVER_URL}/api/resource/Comment?fields={c_fields}&filters={c_filters}&order_by=creation%20asc&limit_page_length=2500"
+        c_req = urllib.request.Request(c_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        c_res = call_erpnext_resiliently(opener, c_req, timeout=10)
+        c_rows = json.loads(c_res.read().decode("utf-8")).get("data", [])
+        if isinstance(c_rows, list):
+            for c in c_rows:
+                ref = safe_str(c.get("reference_name"))
+                raw_c = safe_str(c.get("content"))
+                if not ref or "<!--PIMS_TERR_STATUS:" not in raw_c:
+                    continue
+                m = re.search(r"<!--PIMS_TERR_STATUS:(\{.*?\})-->", raw_c, re.DOTALL)
+                if m:
+                    try:
+                        parsed = json.loads(m.group(1))
+                        st_val = safe_str(parsed.get("status"))
+                        if st_val in ("Active", "Vacant", "Inactive"):
+                            comment_status_map[ref] = st_val
+                    except Exception:
+                        pass
+    except Exception as ex:
+        print(f"[Territory Status Hydrate Notice] {ex}")
+
+    for t in territories:
+        if not isinstance(t, dict):
+            continue
+        t_name = safe_str(t.get("name") or t.get("territory_name"))
+        if int(t.get("is_group") or 0):
+            continue
+        mgr = safe_str(t.get("territory_manager"))
+        explicit_cf = safe_str(t.get("custom_operational_status"))
+        comment_st = comment_status_map.get(t_name, "")
+        if mgr:
+            t["operational_status"] = "Active"
+            t["status"] = "Active"
+        elif explicit_cf in ("Inactive", "Vacant"):
+            t["operational_status"] = explicit_cf
+            t["status"] = explicit_cf
+        elif comment_st == "Inactive":
+            t["operational_status"] = "Inactive"
+            t["status"] = "Inactive"
+        elif comment_st == "Vacant":
+            t["operational_status"] = "Vacant"
+            t["status"] = "Vacant"
+    return territories
+
+
 def fetch_live_territories(opener):
     if not opener:
         return []
@@ -871,7 +955,8 @@ def fetch_live_territories(opener):
             res = call_erpnext_resiliently(opener, req, timeout=12)
             data = json.loads(res.read().decode("utf-8")).get("data", [])
             if isinstance(data, list):
-                return merge_shared_territories_into_list(data, is_live_erpnext=True)
+                merged = merge_shared_territories_into_list(data, is_live_erpnext=True)
+                return _hydrate_territory_status_from_comments(opener, merged)
         except Exception as e:
             print(f"[Streamlit Proxy] fetch_live_territories fallback with {fields_list}: {e}")
             continue
@@ -1892,8 +1977,11 @@ def execute_institution_action(opener, action, payload):
 _TERRITORY_ROOT_CACHE = None
 
 def _get_territory_root_node(opener, headers_json):
+    """Detects the top-level root folder in ERPNext Territory tree (typically 'All Territories')."""
     """Detects the live top-level root folder in ERPNext Territory tree (typically 'All Territories')."""
     global _TERRITORY_ROOT_CACHE
+    if _TERRITORY_ROOT_CACHE:
+        return _TERRITORY_ROOT_CACHE
     if not opener:
         return None
     try:
@@ -2126,8 +2214,11 @@ def _ensure_district_custom_fields(opener, headers_json):
             pass
 
 def _get_sales_person_root_node(opener, headers_json):
+    """Detects the top-level root folder in ERPNext Sales Person tree (returns None if DocType is empty)."""
     """Detects the live top-level root folder in ERPNext Sales Person tree (returns None if DocType is empty)."""
     global _SALES_PERSON_ROOT_CACHE
+    if _SALES_PERSON_ROOT_CACHE:
+        return _SALES_PERSON_ROOT_CACHE
     if not opener:
         return None
     try:
@@ -3267,6 +3358,9 @@ def execute_tree_action(opener, action, payload):
             except Exception as ex:
                 msg_out = ("error", f'Could not update Territory "{orig_name}" on {get_server_display_name()}: {str(ex)}')
 
+            if synced_ok and eff_status in ("Active", "Vacant", "Inactive"):
+                _post_territory_status_comment(opener, orig_name, eff_status, headers_json)
+
             record_shared_territory_edit(
                 orig_name,
                 parent=new_parent if new_parent else None,
@@ -3594,35 +3688,33 @@ def execute_tree_action(opener, action, payload):
                     erp_uid = _resolve_medrep_user_id_from_sales_person(opener, resolved_mgr, headers_json) or ""
             if new_status != "Active" or erp_mgr:
                 # HCP App Sync Invariant: Keep Territory.territory_manager and Territory.custom_user_id strictly synchronized
-                body = {"territory_manager": erp_mgr, "custom_user_id": erp_uid}
                 put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_name, safe='')}"
-                try:
-                    res = call_erpnext_resiliently(opener, urllib.request.Request(
-                        put_url,
-                        data=json.dumps(body).encode("utf-8"),
-                        headers=headers_json,
-                        method="PUT"
-                    ), timeout=12)
-                    if res.status == 200:
-                        return "success", f'Territory "{t_name}" status set to {new_status} on {get_server_display_name()}!'
-                    return "warning", f"ERPNext responded with HTTP {res.status}"
-                except urllib.error.HTTPError as he:
-                    # Fallback if custom_user_id field is absent on target schema
+                candidate_bodies = [
+                    {"territory_manager": erp_mgr, "custom_user_id": erp_uid},
+                    {"territory_manager": erp_mgr},
+                ]
+                updated_ok = False
+                last_status_err = ""
+                for b_dict in candidate_bodies:
                     try:
-                        res2 = call_erpnext_resiliently(opener, urllib.request.Request(
+                        res = call_erpnext_resiliently(opener, urllib.request.Request(
                             put_url,
-                            data=json.dumps({"territory_manager": erp_mgr}).encode("utf-8"),
+                            data=json.dumps(b_dict).encode("utf-8"),
                             headers=headers_json,
                             method="PUT"
                         ), timeout=12)
-                        if res2.status == 200:
-                            return "success", f'Territory "{t_name}" status set to {new_status} on {get_server_display_name()}!'
-                    except urllib.error.HTTPError as he2:
-                        return "error", f'Could not update Territory "{t_name}" status on {get_server_display_name()}: {_extract_erp_http_error(he2)}'
-                    return "error", f'Could not update Territory "{t_name}" status on {get_server_display_name()}: {_extract_erp_http_error(he)}'
-                except Exception as ex:
-                    return "error", f'Could not update Territory "{t_name}" status on {get_server_display_name()}: {str(ex)}'
-            return "success", f'Territory "{t_name}" status set to {new_status}!'
+                        if res.status == 200:
+                            updated_ok = True
+                            break
+                    except urllib.error.HTTPError as he:
+                        last_status_err = _extract_erp_http_error(he) or last_status_err
+                    except Exception as ex:
+                        last_status_err = str(ex) or last_status_err
+                if updated_ok:
+                    _post_territory_status_comment(opener, t_name, new_status, headers_json)
+                    return "success", f'Territory "{t_name}" status set to {new_status} on {get_server_display_name()}!'
+                return "error", f'Could not update Territory "{t_name}" status on {get_server_display_name()}: {last_status_err or "ERPNext rejected status update."}'
+            return "error", f'Please assign an active Territory Manager (MedRep) to set "{t_name}" to Active.'
 
         elif action in ["bulk_decommission", "bulk_archive"]:
             items = payload.get("territories", [])
@@ -3638,30 +3730,29 @@ def execute_tree_action(opener, action, payload):
                 if not t_name:
                     continue
                 put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_name, safe='')}"
-                # Clear BOTH territory_manager and custom_user_id so archived MedReps immediately lose territory availability in HCP App
-                try:
-                    res = call_erpnext_resiliently(opener, urllib.request.Request(
-                        put_url,
-                        data=json.dumps({"territory_manager": "", "custom_user_id": ""}).encode("utf-8"),
-                        headers=headers_json,
-                        method="PUT"
-                    ), timeout=10)
-                    if res.status == 200:
-                        updated_count += 1
-                except urllib.error.HTTPError:
+                # Clear BOTH territory_manager and custom_user_id and persist Inactive status in ERPNext
+                arch_ok = False
+                for arch_body in (
+                    {"territory_manager": "", "custom_user_id": ""},
+                    {"territory_manager": ""},
+                ):
                     try:
-                        res2 = call_erpnext_resiliently(opener, urllib.request.Request(
+                        res = call_erpnext_resiliently(opener, urllib.request.Request(
                             put_url,
-                            data=json.dumps({"territory_manager": ""}).encode("utf-8"),
+                            data=json.dumps(arch_body).encode("utf-8"),
                             headers=headers_json,
                             method="PUT"
                         ), timeout=10)
-                        if res2.status == 200:
-                            updated_count += 1
-                    except Exception as ex2:
-                        errors.append(f"{t_name}: {str(ex2)}")
-                except Exception as ex:
-                    errors.append(f"{t_name}: {str(ex)}")
+                        if res.status == 200:
+                            arch_ok = True
+                            break
+                    except Exception as ex_a:
+                        last_a_err = str(ex_a)
+                if arch_ok:
+                    _post_territory_status_comment(opener, t_name, "Inactive", headers_json, reason=safe_str(payload.get("reason")))
+                    updated_count += 1
+                else:
+                    errors.append(f"{t_name}: {locals().get('last_a_err', 'Update rejected')}")
             if updated_count == 0 and errors:
                 return "error", f"Could not archive territories on {get_server_display_name()}: {errors[0]}"
             return "success", f"Archived {updated_count} territories as Inactive on {get_server_display_name()}!"
