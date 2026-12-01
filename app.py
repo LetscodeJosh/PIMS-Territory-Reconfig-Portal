@@ -1133,6 +1133,9 @@ def fetch_live_designations(opener):
     return _fetch_live_doctype_names(opener, "Designation", limit=500)
 
 
+_PROGRAM_BACKEND_CACHE = {}
+
+
 def _derive_program_abbreviation(prog_name):
     """Generates a clean fallback abbreviation (e.g., 'Abbott Diabetes Care' -> 'ADC') when ERPNext requires program_abbreviation."""
     clean = safe_str(prog_name)
@@ -1147,14 +1150,34 @@ def _derive_program_abbreviation(prog_name):
     return (alnum[:8] if alnum else "PRG")
 
 
-def _inspect_program_doctype_meta(opener):
-    """Inspects live ERPNext Program DocType fields so program_create can satisfy mandatory fields cleanly."""
-    if not opener:
+def _probe_doctype_readable(opener, dt_name):
+    """Returns True only when ERPNext DocType exists and responds HTTP 200 to /api/resource/{dt_name}."""
+    dt_clean = safe_str(dt_name)
+    if not opener or not dt_clean:
+        return False
+    try:
+        q_dt = urllib.parse.quote(dt_clean, safe="")
+        url = f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}?fields=%5B%22name%22%5D&limit_page_length=1"
+        res = call_erpnext_resiliently(opener, urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}), timeout=6)
+        if res and res.status == 200:
+            parsed = json.loads(res.read().decode("utf-8"))
+            if isinstance(parsed.get("data"), list):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _inspect_doctype_meta(opener, dt_name="Program"):
+    """Inspects live ERPNext DocType fields so create/edit actions can satisfy mandatory fields cleanly."""
+    dt_clean = safe_str(dt_name)
+    if not opener or not dt_clean:
         return []
     headers_json = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
+    q_dt = urllib.parse.quote(dt_clean, safe="")
     for meta_url in (
-        f"{ERPNEXT_SERVER_URL}/api/resource/DocType/Program",
-        f"{ERPNEXT_SERVER_URL}/api/method/frappe.desk.form.load.getdoctype?doctype=Program",
+        f"{ERPNEXT_SERVER_URL}/api/resource/DocType/{q_dt}",
+        f"{ERPNEXT_SERVER_URL}/api/method/frappe.desk.form.load.getdoctype?doctype={q_dt}",
     ):
         try:
             res = call_erpnext_resiliently(opener, urllib.request.Request(meta_url, headers=headers_json), timeout=8)
@@ -1164,21 +1187,230 @@ def _inspect_program_doctype_meta(opener):
             docs = raw.get("docs")
             if isinstance(docs, list):
                 for d in docs:
-                    if isinstance(d, dict) and d.get("name") == "Program" and isinstance(d.get("fields"), list):
+                    if isinstance(d, dict) and d.get("name") == dt_clean and isinstance(d.get("fields"), list):
                         return d["fields"]
         except Exception:
             continue
     return []
 
 
+def _inspect_program_doctype_meta(opener):
+    return _inspect_doctype_meta(opener, "Program")
+
+
+def _resolve_live_program_backend(opener, force_refresh=False):
+    """
+    Dynamically discovers how the connected ERPNext server stores Programs:
+      1) Link DocType referenced by Territory.custom_account_or_program (or any %program% Custom Field)
+      2) Select Custom Field (e.g. Territory-custom_account_or_program) with newline-separated options
+      3) Any live readable ERPNext DocType matching %Program% (e.g. Program, Account or Program, PIMS Program)
+    Caches confirmed working backends per ERPNext server URL.
+    """
+    if not opener:
+        return {"mode": "missing", "diagnostics": "No active ERPNext connection."}
+    cache_key = ERPNEXT_SERVER_URL
+    if not force_refresh and cache_key in _PROGRAM_BACKEND_CACHE:
+        return _PROGRAM_BACKEND_CACHE[cache_key]
+
+    headers_json = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
+    diag_parts = []
+    discovered_fields = []
+
+    # 1. Inspect Custom Fields matching %program% across ERPNext
+    try:
+        cf_fields = urllib.parse.quote(json.dumps(["name", "dt", "fieldname", "label", "fieldtype", "options"]))
+        cf_filters = urllib.parse.quote(json.dumps([["fieldname", "like", "%program%"]]))
+        cf_url = f"{ERPNEXT_SERVER_URL}/api/resource/Custom%20Field?fields={cf_fields}&filters={cf_filters}&limit_page_length=30"
+        cf_res = call_erpnext_resiliently(opener, urllib.request.Request(cf_url, headers=headers_json), timeout=6)
+        cf_rows = json.loads(cf_res.read().decode("utf-8")).get("data", [])
+        if isinstance(cf_rows, list):
+            discovered_fields.extend([r for r in cf_rows if isinstance(r, dict)])
+    except Exception:
+        pass
+
+    # Fallback: inspect Territory DocType metadata directly via desk getdoctype
+    if not discovered_fields:
+        terr_fields = _inspect_doctype_meta(opener, "Territory")
+        for tf in (terr_fields or []):
+            if not isinstance(tf, dict):
+                continue
+            fn = safe_str(tf.get("fieldname")).lower()
+            lbl = safe_str(tf.get("label")).lower()
+            if "program" in fn or "program" in lbl:
+                discovered_fields.append({
+                    "name": f"Territory-{safe_str(tf.get('fieldname'))}",
+                    "dt": "Territory",
+                    "fieldname": safe_str(tf.get("fieldname")),
+                    "label": safe_str(tf.get("label")),
+                    "fieldtype": safe_str(tf.get("fieldtype")),
+                    "options": safe_str(tf.get("options")),
+                })
+
+    def _field_rank(f):
+        dt = safe_str(f.get("dt"))
+        fn = safe_str(f.get("fieldname")).lower()
+        if dt == "Territory" and fn == "custom_account_or_program":
+            return 0
+        if dt == "Territory":
+            return 1
+        if dt in ("Sales Person", "HCP Account", "HCP"):
+            return 2
+        return 3
+
+    discovered_fields.sort(key=_field_rank)
+    for cf in discovered_fields:
+        dt = safe_str(cf.get("dt"))
+        fn = safe_str(cf.get("fieldname"))
+        ft = safe_str(cf.get("fieldtype"))
+        opts = safe_str(cf.get("options"))
+        cf_name = safe_str(cf.get("name")) or (f"{dt}-{fn}" if dt and fn else "")
+        diag_parts.append(f"{dt}.{fn}({ft}:{opts[:40]})")
+        if ft == "Link" and opts:
+            if _probe_doctype_readable(opener, opts):
+                resolved = {"mode": "doctype", "doctype": opts, "source": f"{dt}.{fn}"}
+                _PROGRAM_BACKEND_CACHE[cache_key] = resolved
+                return resolved
+        elif ft == "Select" and cf_name:
+            resolved = {
+                "mode": "custom_field_select",
+                "cf_name": cf_name,
+                "dt": dt,
+                "fieldname": fn,
+                "label": safe_str(cf.get("label")) or fn,
+            }
+            _PROGRAM_BACKEND_CACHE[cache_key] = resolved
+            return resolved
+
+    # 2. Search ERPNext DocType registry for any readable *Program* DocType
+    dt_candidates = []
+    try:
+        dt_fields = urllib.parse.quote(json.dumps(["name", "module", "custom", "istable"]))
+        dt_filters = urllib.parse.quote(json.dumps([["name", "like", "%Program%"]]))
+        dt_url = f"{ERPNEXT_SERVER_URL}/api/resource/DocType?fields={dt_fields}&filters={dt_filters}&limit_page_length=30"
+        dt_res = call_erpnext_resiliently(opener, urllib.request.Request(dt_url, headers=headers_json), timeout=6)
+        dt_rows = json.loads(dt_res.read().decode("utf-8")).get("data", [])
+        if isinstance(dt_rows, list):
+            for r in dt_rows:
+                if isinstance(r, dict) and not int(r.get("istable") or 0):
+                    nm = safe_str(r.get("name"))
+                    if nm:
+                        dt_candidates.append(nm)
+            if dt_candidates:
+                diag_parts.append(f"DocTypes={dt_candidates[:8]}")
+    except Exception:
+        pass
+
+    priority_names = ["Program", "Account or Program", "PIMS Program", "Programs", "Client Program", "Marketing Program"]
+    ordered_candidates = []
+    seen_dt = set()
+    for cand in priority_names + dt_candidates:
+        if cand and cand.lower() not in seen_dt:
+            seen_dt.add(cand.lower())
+            ordered_candidates.append(cand)
+
+    for cand in ordered_candidates:
+        if _probe_doctype_readable(opener, cand):
+            resolved = {"mode": "doctype", "doctype": cand, "source": "DocType"}
+            _PROGRAM_BACKEND_CACHE[cache_key] = resolved
+            return resolved
+
+    # 3. Gather Territory Custom Fields for clear diagnostics if nothing matched
+    try:
+        t_cf_fields = urllib.parse.quote(json.dumps(["fieldname", "fieldtype", "options"]))
+        t_cf_filters = urllib.parse.quote(json.dumps([["dt", "=", "Territory"]]))
+        t_cf_url = f"{ERPNEXT_SERVER_URL}/api/resource/Custom%20Field?fields={t_cf_fields}&filters={t_cf_filters}&limit_page_length=20"
+        t_cf_res = call_erpnext_resiliently(opener, urllib.request.Request(t_cf_url, headers=headers_json), timeout=6)
+        t_cf_rows = json.loads(t_cf_res.read().decode("utf-8")).get("data", [])
+        if isinstance(t_cf_rows, list) and t_cf_rows:
+            summary = [f"{safe_str(r.get('fieldname'))}({safe_str(r.get('fieldtype'))})" for r in t_cf_rows[:8] if isinstance(r, dict)]
+            diag_parts.append(f"TerritoryCustomFields={summary}")
+    except Exception:
+        pass
+
+    diag_txt = "; ".join(diag_parts) if diag_parts else "No Program DocType or Select field found on ERPNext."
+    return {"mode": "missing", "diagnostics": diag_txt}
+
+
+def _read_custom_field_select_options(opener, cf_name):
+    """Reads live newline-separated Select options from an ERPNext Custom Field."""
+    if not opener or not cf_name:
+        return None
+    try:
+        q_cf = urllib.parse.quote(cf_name, safe="")
+        url = f"{ERPNEXT_SERVER_URL}/api/resource/Custom%20Field/{q_cf}"
+        res = call_erpnext_resiliently(opener, urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"}), timeout=8)
+        doc = json.loads(res.read().decode("utf-8")).get("data", {})
+        if not isinstance(doc, dict):
+            return None
+        raw_opts = str(doc.get("options") or "")
+        out = []
+        seen = set()
+        for line in raw_opts.splitlines():
+            clean = line.strip()
+            if clean and clean.lower() not in seen:
+                seen.add(clean.lower())
+                out.append(clean)
+        return out
+    except Exception as ex:
+        print(f"[Streamlit Proxy] _read_custom_field_select_options({cf_name}): {ex}")
+        return None
+
+
+def _write_custom_field_select_options(opener, cf_name, options_list, headers_json):
+    """Persists updated Select options onto an ERPNext Custom Field and verifies via GET."""
+    clean_opts = []
+    seen = set()
+    for o in (options_list or []):
+        c = safe_str(o)
+        if c and c.lower() not in seen:
+            seen.add(c.lower())
+            clean_opts.append(c)
+    q_cf = urllib.parse.quote(cf_name, safe="")
+    put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Custom%20Field/{q_cf}"
+    try:
+        req = urllib.request.Request(
+            put_url,
+            data=json.dumps({"options": "\n".join(clean_opts)}).encode("utf-8"),
+            headers=headers_json,
+            method="PUT"
+        )
+        res = call_erpnext_resiliently(opener, req, timeout=10)
+        if not (res and res.status in [200, 201]):
+            return False, f"ERPNext rejected updating Custom Field '{cf_name}'."
+        verified = _read_custom_field_select_options(opener, cf_name)
+        if verified is None:
+            return False, f"Could not verify updated options on Custom Field '{cf_name}'."
+        return True, verified
+    except urllib.error.HTTPError as he:
+        err_txt = _extract_erp_http_error(he)
+        return False, f"HTTP {he.code}: {err_txt}" if err_txt else f"HTTP {he.code} {he.reason}"
+    except Exception as ex:
+        return False, str(ex)
+
+
 def fetch_live_programs(opener):
-    """Fetches live Programs directly from ERPNext Program DocType with pagination (returns None on total error so prior valid cache is never clobbered)."""
+    """Fetches live Programs directly from ERPNext (supports live Program/linked DocType OR Select Custom Field; returns None on total error)."""
     if not opener:
         return None
+    backend = _resolve_live_program_backend(opener)
+    mode = backend.get("mode")
+
+    if mode == "custom_field_select":
+        opts = _read_custom_field_select_options(opener, backend.get("cf_name"))
+        if opts is None:
+            return None
+        return [{"name": o, "program_name": o, "program_abbreviation": ""} for o in opts]
+
+    if mode != "doctype":
+        return None
+
+    target_dt = backend.get("doctype") or "Program"
+    q_dt = urllib.parse.quote(target_dt, safe="")
     for fields_list in [
-        ["name", "program_name", "program_abbreviation", "title", "program"],
+        ["name", "program_name", "program_abbreviation", "account_or_program", "title", "program"],
         ["name", "program_name", "program_abbreviation"],
         ["name", "program_name"],
+        ["name", "account_or_program"],
         ["name", "title"],
         ["name", "program"],
         ["name"]
@@ -1190,7 +1422,7 @@ def fetch_live_programs(opener):
             limit_page_length = 500
             while True:
                 url = (
-                    f"{ERPNEXT_SERVER_URL}/api/resource/Program"
+                    f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}"
                     f"?fields={fields}&order_by=name%20asc"
                     f"&limit_start={limit_start}&limit_page_length={limit_page_length}"
                 )
@@ -1208,7 +1440,13 @@ def fetch_live_programs(opener):
             for r in all_rows:
                 if not isinstance(r, dict):
                     continue
-                pname = safe_str(r.get("program_name") or r.get("title") or r.get("program") or r.get("name"))
+                pname = safe_str(
+                    r.get("program_name")
+                    or r.get("account_or_program")
+                    or r.get("title")
+                    or r.get("program")
+                    or r.get("name")
+                )
                 if pname and pname.lower() not in seen:
                     seen.add(pname.lower())
                     out.append({
@@ -1218,12 +1456,12 @@ def fetch_live_programs(opener):
                     })
             return out
         except urllib.error.HTTPError as he:
-            print(f"[Streamlit Proxy] fetch_live_programs HTTP {he.code} with {fields_list}: {he}")
+            print(f"[Streamlit Proxy] fetch_live_programs({target_dt}) HTTP {he.code} with {fields_list}: {he}")
             if he.code in (401, 403, 404):
                 break
             continue
         except Exception as e:
-            print(f"[Streamlit Proxy] fetch_live_programs fallback with {fields_list}: {e}")
+            print(f"[Streamlit Proxy] fetch_live_programs({target_dt}) fallback with {fields_list}: {e}")
             continue
     return None
 
@@ -4154,6 +4392,33 @@ def execute_tree_action(opener, action, payload):
             if not prog_name:
                 return "error", "Program Name cannot be blank."
 
+            prog_backend = _resolve_live_program_backend(opener)
+            b_mode = prog_backend.get("mode")
+
+            # Mode 1: ERPNext stores Programs as a Select Custom Field (e.g., Territory-custom_account_or_program)
+            if b_mode == "custom_field_select":
+                cf_name = prog_backend.get("cf_name")
+                cur_opts = _read_custom_field_select_options(opener, cf_name)
+                if cur_opts is None:
+                    return "error", f'Could not read options from ERPNext Custom Field "{cf_name}" on {get_server_display_name()}.'
+                if not any(o.lower() == prog_name.lower() for o in cur_opts):
+                    ok_w, res_w = _write_custom_field_select_options(opener, cf_name, cur_opts + [prog_name], headers_json)
+                    if not ok_w:
+                        return "error", f'Could not add Program "{prog_name}" to ERPNext field "{cf_name}" on {get_server_display_name()}: {res_w}'
+                    if not any(o.lower() == prog_name.lower() for o in res_w):
+                        return "error", f'ERPNext did not persist Program "{prog_name}" on field "{cf_name}".'
+                    cur_opts = res_w
+                st.session_state["active_program"] = prog_name
+                st.session_state["live_programs"] = [{"name": o, "program_name": o, "program_abbreviation": ""} for o in cur_opts]
+                return "success", f'Program "{prog_name}" saved to ERPNext ({cf_name}) on {get_server_display_name()}!'
+
+            # Mode 2: Neither a readable Program DocType nor a Select Custom Field exists on this ERPNext server
+            if b_mode != "doctype":
+                diag = safe_str(prog_backend.get("diagnostics"))
+                return "error", f'ERPNext on {get_server_display_name()} has no live "Program" DocType installed ({diag}). Please confirm the ERPNext Program DocType name or Custom Field.'
+
+            target_dt = prog_backend.get("doctype") or "Program"
+            q_dt = urllib.parse.quote(target_dt, safe="")
             derived_abbr = prog_abbr or _derive_program_abbreviation(prog_name)
             created_prog = False
             created_doc_name = ""
@@ -4170,14 +4435,20 @@ def execute_tree_action(opener, action, payload):
                     )
                     if isinstance(doc_obj, dict):
                         d_name = safe_str(doc_obj.get("name"))
-                        d_disp = safe_str(doc_obj.get("program_name") or doc_obj.get("title") or doc_obj.get("program") or d_name)
+                        d_disp = safe_str(
+                            doc_obj.get("program_name")
+                            or doc_obj.get("account_or_program")
+                            or doc_obj.get("title")
+                            or doc_obj.get("program")
+                            or d_name
+                        )
                         d_abbr = safe_str(doc_obj.get("program_abbreviation"))
                         return d_name, d_disp, d_abbr
                 except Exception:
                     pass
                 return "", "", ""
 
-            # Fast-path POST directly to ERPNext Program DocType (short-circuit immediately on 401/403/404!)
+            # Fast-path POST directly to resolved ERPNext Program DocType (short-circuit immediately on 401/403/404!)
             candidate_bodies = []
             if prog_abbr:
                 candidate_bodies.append({"program_name": prog_name, "program_abbreviation": prog_abbr})
@@ -4189,7 +4460,7 @@ def execute_tree_action(opener, action, payload):
             for c_body in candidate_bodies:
                 try:
                     p_req = urllib.request.Request(
-                        f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                        f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}",
                         data=json.dumps(c_body).encode("utf-8"),
                         headers=headers_json,
                         method="POST"
@@ -4215,9 +4486,9 @@ def execute_tree_action(opener, action, payload):
                 except Exception as ex:
                     last_prog_err = str(ex) or last_prog_err
 
-            # Dynamic Schema Fallback: inspect ERPNext Program DocType metadata ONLY on validation/schema errors (not 401/403/404)
+            # Dynamic Schema Fallback: inspect resolved DocType metadata ONLY on validation/schema errors (not 401/403/404)
             if not created_prog and not fatal_http_stop:
-                meta_fields = _inspect_program_doctype_meta(opener)
+                meta_fields = _inspect_doctype_meta(opener, target_dt)
                 if meta_fields:
                     schema_body = {}
                     live_company = ""
@@ -4258,7 +4529,7 @@ def execute_tree_action(opener, action, payload):
                             s_res = call_erpnext_resiliently(
                                 opener,
                                 urllib.request.Request(
-                                    f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                                    f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}",
                                     data=json.dumps(schema_body).encode("utf-8"),
                                     headers=headers_json,
                                     method="POST"
@@ -4283,7 +4554,7 @@ def execute_tree_action(opener, action, payload):
 
             if not created_prog and not fatal_http_stop:
                 try:
-                    ins_doc = {"doctype": "Program", "program_name": prog_name, "program_abbreviation": derived_abbr}
+                    ins_doc = {"doctype": target_dt, "program_name": prog_name, "program_abbreviation": derived_abbr}
                     ins_req = urllib.request.Request(
                         f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.insert",
                         data=urllib.parse.urlencode({"doc": json.dumps(ins_doc)}).encode("utf-8"),
@@ -4311,7 +4582,7 @@ def execute_tree_action(opener, action, payload):
                     v_res = call_erpnext_resiliently(
                         opener,
                         urllib.request.Request(
-                            f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(verify_name, safe='')}",
+                            f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}/{urllib.parse.quote(verify_name, safe='')}",
                             headers=headers_json
                         ),
                         timeout=8
@@ -4332,7 +4603,6 @@ def execute_tree_action(opener, action, payload):
                     last_prog_err = str(v_ex) or last_prog_err
 
                 if not verified_in_erp:
-                    # Secondary live list check in case ERPNext auto-named the Program differently
                     live_check = fetch_live_programs(opener)
                     if isinstance(live_check, list):
                         for lp in live_check:
@@ -4348,7 +4618,7 @@ def execute_tree_action(opener, action, payload):
 
                 if not verified_in_erp:
                     created_prog = False
-                    last_prog_err = last_prog_err or f'ERPNext did not persist Program "{prog_name}" (record not found after creation).'
+                    last_prog_err = last_prog_err or f'ERPNext did not persist Program "{prog_name}" in {target_dt} (record not found after creation).'
 
             if created_prog:
                 st.session_state["active_program"] = created_display_name or prog_name
@@ -4366,8 +4636,8 @@ def execute_tree_action(opener, action, payload):
                         "program_name": created_display_name or prog_name,
                         "program_abbreviation": created_abbr or ""
                     })
-                return "success", f'Program "{created_display_name or prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
-            return "error", f'Could not create Program "{prog_name}" in ERPNext Program DocType on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
+                return "success", f'Program "{created_display_name or prog_name}" created in ERPNext {target_dt} on {get_server_display_name()}!'
+            return "error", f'Could not create Program "{prog_name}" in ERPNext {target_dt} on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
 
         elif action == "program_edit":
             old_prog = safe_str(payload.get("old_name") or payload.get("program_name") or payload.get("name"))
@@ -4376,9 +4646,39 @@ def execute_tree_action(opener, action, payload):
             if not old_prog or not new_prog:
                 return "error", "Program Name cannot be blank."
 
+            prog_backend = _resolve_live_program_backend(opener)
+            b_mode = prog_backend.get("mode")
+
+            if b_mode == "custom_field_select":
+                cf_name = prog_backend.get("cf_name")
+                cur_opts = _read_custom_field_select_options(opener, cf_name)
+                if cur_opts is None:
+                    return "error", f'Could not read options from ERPNext Custom Field "{cf_name}" on {get_server_display_name()}.'
+                updated_opts = []
+                replaced = False
+                for o in cur_opts:
+                    if o.lower() == old_prog.lower():
+                        updated_opts.append(new_prog)
+                        replaced = True
+                    else:
+                        updated_opts.append(o)
+                if not replaced and not any(o.lower() == new_prog.lower() for o in updated_opts):
+                    updated_opts.append(new_prog)
+                ok_w, res_w = _write_custom_field_select_options(opener, cf_name, updated_opts, headers_json)
+                if not ok_w:
+                    return "error", f'Could not update Program "{old_prog}" in ERPNext field "{cf_name}": {res_w}'
+                st.session_state["active_program"] = new_prog
+                st.session_state["live_programs"] = [{"name": o, "program_name": o, "program_abbreviation": ""} for o in res_w]
+                return "success", f'Program updated "{old_prog}" -> "{new_prog}" in ERPNext ({cf_name})!'
+
+            if b_mode != "doctype":
+                diag = safe_str(prog_backend.get("diagnostics"))
+                return "error", f'ERPNext on {get_server_display_name()} has no live "Program" DocType installed ({diag}).'
+
+            target_dt = prog_backend.get("doctype") or "Program"
+            q_dt = urllib.parse.quote(target_dt, safe="")
             effective_prog = old_prog
             renamed_ok = False
-            # Resolve actual ERPNext doc name in Program DocType (supports name == old_prog or program_name == old_prog)
             erp_doc_name = old_prog
             try:
                 live_progs = fetch_live_programs(opener)
@@ -4393,7 +4693,7 @@ def execute_tree_action(opener, action, payload):
             if new_prog != old_prog:
                 try:
                     p_form = urllib.parse.urlencode({
-                        "doctype": "Program",
+                        "doctype": target_dt,
                         "old_name": erp_doc_name,
                         "new_name": new_prog
                     }).encode("utf-8")
@@ -4410,7 +4710,6 @@ def execute_tree_action(opener, action, payload):
                 except urllib.error.HTTPError as he:
                     err_txt = _extract_erp_http_error(he)
                     if he.code == 404 or "does not exist" in err_txt.lower() or "not found" in err_txt.lower():
-                        # If default label didn't yet exist as a Program record in ERPNext, create the renamed Program directly
                         c_ok_fb = False
                         fb_abbr = prog_abbr or _derive_program_abbreviation(new_prog)
                         for c_body in (
@@ -4421,7 +4720,7 @@ def execute_tree_action(opener, action, payload):
                         ):
                             try:
                                 c_res = call_erpnext_resiliently(opener, urllib.request.Request(
-                                    f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                                    f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}",
                                     data=json.dumps(c_body).encode("utf-8"),
                                     headers=headers_json,
                                     method="POST"
@@ -4440,11 +4739,10 @@ def execute_tree_action(opener, action, payload):
                 except Exception as ex:
                     return "error", f'Could not rename Program "{old_prog}" to "{new_prog}" on {get_server_display_name()}: {str(ex)}'
 
-            # Sync program_name / program_abbreviation fields on ERPNext Program DocType
             put_body = {"program_name": effective_prog}
             if prog_abbr is not None:
                 put_body["program_abbreviation"] = prog_abbr
-            put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(effective_prog, safe='')}"
+            put_url = f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}/{urllib.parse.quote(effective_prog, safe='')}"
             for pb in (put_body, {"program_name": effective_prog}):
                 try:
                     pr = call_erpnext_resiliently(opener, urllib.request.Request(
@@ -4460,14 +4758,35 @@ def execute_tree_action(opener, action, payload):
 
             st.session_state["active_program"] = effective_prog
             if renamed_ok:
-                return "success", f'Program renamed "{old_prog}" -> "{effective_prog}" in ERPNext Program DocType!'
-            return "success", f'Program "{effective_prog}" updated in ERPNext Program DocType!'
+                return "success", f'Program renamed "{old_prog}" -> "{effective_prog}" in ERPNext {target_dt}!'
+            return "success", f'Program "{effective_prog}" updated in ERPNext {target_dt}!'
 
         elif action == "program_delete":
             prog_name = safe_str(payload.get("program_name") or payload.get("name"))
             if not prog_name:
                 return "error", "Program Name is required to delete."
 
+            prog_backend = _resolve_live_program_backend(opener)
+            b_mode = prog_backend.get("mode")
+
+            if b_mode == "custom_field_select":
+                cf_name = prog_backend.get("cf_name")
+                cur_opts = _read_custom_field_select_options(opener, cf_name)
+                if cur_opts is None:
+                    return "error", f'Could not read options from ERPNext Custom Field "{cf_name}" on {get_server_display_name()}.'
+                remaining = [o for o in cur_opts if o.lower() != prog_name.lower()]
+                ok_w, res_w = _write_custom_field_select_options(opener, cf_name, remaining, headers_json)
+                if not ok_w:
+                    return "error", f'Could not delete Program "{prog_name}" from ERPNext field "{cf_name}": {res_w}'
+                st.session_state["live_programs"] = [{"name": o, "program_name": o, "program_abbreviation": ""} for o in res_w]
+                return "success", f'Program "{prog_name}" deleted from ERPNext ({cf_name})!'
+
+            if b_mode != "doctype":
+                diag = safe_str(prog_backend.get("diagnostics"))
+                return "error", f'ERPNext on {get_server_display_name()} has no live "Program" DocType installed ({diag}).'
+
+            target_dt = prog_backend.get("doctype") or "Program"
+            q_dt = urllib.parse.quote(target_dt, safe="")
             erp_doc_name = prog_name
             try:
                 live_progs = fetch_live_programs(opener)
@@ -4483,7 +4802,7 @@ def execute_tree_action(opener, action, payload):
             last_del_err = ""
             try:
                 del_req = urllib.request.Request(
-                    f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(erp_doc_name, safe='')}",
+                    f"{ERPNEXT_SERVER_URL}/api/resource/{q_dt}/{urllib.parse.quote(erp_doc_name, safe='')}",
                     headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"},
                     method="DELETE"
                 )
@@ -4499,7 +4818,7 @@ def execute_tree_action(opener, action, payload):
 
             if not deleted_ok:
                 try:
-                    rpc_data = urllib.parse.urlencode({"doctype": "Program", "name": erp_doc_name}).encode("utf-8")
+                    rpc_data = urllib.parse.urlencode({"doctype": target_dt, "name": erp_doc_name}).encode("utf-8")
                     rpc_req = urllib.request.Request(
                         f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.delete",
                         data=rpc_data,
@@ -4515,8 +4834,8 @@ def execute_tree_action(opener, action, payload):
                     last_del_err = str(ex2) or last_del_err
 
             if deleted_ok:
-                return "success", f'Program "{prog_name}" deleted from ERPNext Program DocType!'
-            return "error", f'Could not delete Program "{prog_name}" from ERPNext: {last_del_err or "ERPNext rejected deletion."}'
+                return "success", f'Program "{prog_name}" deleted from ERPNext {target_dt}!'
+            return "error", f'Could not delete Program "{prog_name}" from ERPNext {target_dt}: {last_del_err or "ERPNext rejected deletion."}'
 
         elif action == "employee_create":
             first_name = safe_str(payload.get("first_name"))
