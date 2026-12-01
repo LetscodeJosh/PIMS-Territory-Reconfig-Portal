@@ -6665,10 +6665,14 @@ const BASELINE_ERP_TERRITORIES = [];
     toastEl.style.transform = 'translateY(0)';
 
     if (window.toastTimeout) clearTimeout(window.toastTimeout);
+    if (window.toastHideTimeout) {
+      clearTimeout(window.toastHideTimeout);
+      window.toastHideTimeout = null;
+    }
     window.toastTimeout = setTimeout(() => {
       toastEl.style.opacity = '0';
       toastEl.style.transform = 'translateY(10px)';
-      setTimeout(() => { toastEl.style.display = 'none'; }, 300);
+      window.toastHideTimeout = setTimeout(() => { toastEl.style.display = 'none'; }, 300);
     }, duration);
   }
 
@@ -6920,6 +6924,30 @@ const BASELINE_ERP_TERRITORIES = [];
     return Boolean(isStreamlitActive || (typeof window !== 'undefined' && window.parent && window.parent !== window));
   }
 
+  function nextStreamlitActionTs() {
+    const now = Date.now();
+    window.__lastStreamlitActionTs = Math.max(now, (window.__lastStreamlitActionTs || 0) + 1);
+    return window.__lastStreamlitActionTs;
+  }
+
+  function markStreamlitWriteInFlight(durationMs) {
+    const ms = (typeof durationMs === 'number' && durationMs > 0) ? durationMs : 20000;
+    window.__streamlitWriteInFlightUntil = Math.max(window.__streamlitWriteInFlightUntil || 0, Date.now() + ms);
+  }
+
+  function clearStreamlitWriteInFlight() {
+    window.__streamlitWriteInFlightUntil = 0;
+  }
+
+  function isStreamlitWriteInFlight() {
+    return Boolean(
+      Date.now() < (window.__streamlitWriteInFlightUntil || 0) ||
+      window.pendingProgramAction ||
+      window.pendingCreatedTerritory ||
+      window.pendingCreatedSalesPerson
+    );
+  }
+
   function clearLegacyMasterlistStorage() {
     try {
       [
@@ -7011,13 +7039,14 @@ const BASELINE_ERP_TERRITORIES = [];
         if (Array.isArray(liveDistributions)) ERP_DISTRIBUTIONS = liveDistributions;
         if (Array.isArray(liveDepartments)) LIVE_ERP_DEPARTMENTS = liveDepartments;
         if (Array.isArray(liveDesignations)) LIVE_ERP_DESIGNATIONS = liveDesignations;
-        if (Array.isArray(livePrograms) && typeof rebuildProgramSelectOptions === 'function') {
-          const isNewProgSync = Boolean(
-            treeSync &&
-            treeSync.timestamp &&
-            treeSync.timestamp > lastProcessedTreeEventTs &&
-            (treeSync.action === 'program_create' || treeSync.action === 'program_edit' || treeSync.action === 'program_delete')
-          );
+        const isNewProgSync = Boolean(
+          treeSync &&
+          treeSync.timestamp &&
+          treeSync.timestamp > lastProcessedTreeEventTs &&
+          (treeSync.action === 'program_create' || treeSync.action === 'program_edit' || treeSync.action === 'program_delete')
+        );
+        if ((Array.isArray(livePrograms) || isNewProgSync) && typeof rebuildProgramSelectOptions === 'function') {
+          const progListForSync = Array.isArray(livePrograms) ? livePrograms : [];
           let desiredProgAfterSync = activeProgram;
           let shouldSwitchProg = false;
           if (isNewProgSync && window.pendingProgramAction) {
@@ -7059,7 +7088,7 @@ const BASELINE_ERP_TERRITORIES = [];
                 delete LIVE_DATA[pendProg.name];
                 delete programMetaByName[pendProg.name];
                 if (activeProgram && activeProgram.toLowerCase() === pendProg.name.toLowerCase()) {
-                  const firstLive = livePrograms.map(p => (typeof p === 'string' ? p : (p && (p.program_name || p.name)))).find(pn => pn && pn.toLowerCase() !== pendProg.name.toLowerCase());
+                  const firstLive = progListForSync.map(p => (typeof p === 'string' ? p : (p && (p.program_name || p.name)))).find(pn => pn && pn.toLowerCase() !== pendProg.name.toLowerCase());
                   const fallbackProg = firstLive || Object.keys(LIVE_DATA || {}).find(k => k.toLowerCase() !== pendProg.name.toLowerCase()) || 'Abbott Diabetes Care';
                   desiredProgAfterSync = fallbackProg;
                   shouldSwitchProg = true;
@@ -7069,7 +7098,7 @@ const BASELINE_ERP_TERRITORIES = [];
           }
 
           const pendingNewProg = window.pendingCreatedProgramName || '';
-          if (pendingNewProg && livePrograms.some(p => {
+          if (pendingNewProg && progListForSync.some(p => {
             const pn = typeof p === 'string' ? p : (p && (p.program_name || p.name));
             return pn && pn.toLowerCase() === pendingNewProg.toLowerCase();
           })) {
@@ -7078,7 +7107,7 @@ const BASELINE_ERP_TERRITORIES = [];
             shouldSwitchProg = true;
           }
 
-          rebuildProgramSelectOptions(livePrograms, desiredProgAfterSync);
+          rebuildProgramSelectOptions(progListForSync, desiredProgAfterSync);
           if (shouldSwitchProg && desiredProgAfterSync) {
             activeProgram = desiredProgAfterSync;
             if (typeof switchProgram === 'function') switchProgram();
@@ -7285,7 +7314,8 @@ const BASELINE_ERP_TERRITORIES = [];
         // 6. Two-way server feedback toasts
         if (treeSync && treeSync.timestamp && treeSync.timestamp > lastProcessedTreeEventTs) {
           lastProcessedTreeEventTs = treeSync.timestamp;
-          showToast(treeSync.message, treeSync.status || 'info', treeSync.status === 'error' ? 7000 : 4500);
+          clearStreamlitWriteInFlight();
+          showToast(treeSync.message, treeSync.status || 'info', treeSync.status === 'error' ? 7500 : 4500);
           if (treeSync.action === 'tree_add' && window.pendingCreatedTerritory) {
             const pendTerr = window.pendingCreatedTerritory;
             window.pendingCreatedTerritory = null;
@@ -12390,7 +12420,8 @@ const BASELINE_ERP_TERRITORIES = [];
     if (mode === 'edit' && origName) {
       if (inStreamlit) {
         // Strict Live ERPNext Source of Truth: wait for ERPNext confirmation before mutating Program dropdown!
-        const actionTs = Date.now();
+        const actionTs = nextStreamlitActionTs();
+        markStreamlitWriteInFlight(20000);
         window.pendingProgramAction = {
           action: 'program_edit',
           oldName: origName,
@@ -12463,7 +12494,8 @@ const BASELINE_ERP_TERRITORIES = [];
     // Create new Program
     if (inStreamlit) {
       // Strict Live ERPNext Source of Truth: NEVER add ghost programs to LIVE_DATA or the dropdown before ERPNext confirms!
-      const actionTs = Date.now();
+      const actionTs = nextStreamlitActionTs();
+      markStreamlitWriteInFlight(20000);
       window.pendingProgramAction = {
         action: 'program_create',
         name: progName,
@@ -12537,7 +12569,8 @@ const BASELINE_ERP_TERRITORIES = [];
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
     if (inStreamlit) {
       // Strict Live ERPNext Source of Truth: wait for ERPNext confirmation before removing Program from dropdown!
-      const actionTs = Date.now();
+      const actionTs = nextStreamlitActionTs();
+      markStreamlitWriteInFlight(20000);
       window.pendingProgramAction = {
         action: 'program_delete',
         name: progName,
@@ -13277,6 +13310,7 @@ const BASELINE_ERP_TERRITORIES = [];
 
     if (inStreamlit) {
       // Strict Live ERPNext Source of Truth: NEVER push unconfirmed ghost territories into UI/localStorage before ERPNext confirms!
+      markStreamlitWriteInFlight(20000);
       try {
         window.parent.postMessage({
           isStreamlitMessage: true,
@@ -13292,7 +13326,7 @@ const BASELINE_ERP_TERRITORIES = [];
             area_district: terrDistrict || "",
             custom_user_id: userAcc || "",
             custom_account_or_program: activeProgram || "",
-            timestamp: Date.now()
+            timestamp: nextStreamlitActionTs()
           }
         }, "*");
       } catch (_) {}
@@ -20685,6 +20719,7 @@ const BASELINE_ERP_TERRITORIES = [];
       sfeInstAutoPollTimer = setInterval(() => {
         if (!authenticatedUser) return;
         if (isAnySfeInstModalOpen()) return;
+        if (typeof isStreamlitWriteInFlight === 'function' && isStreamlitWriteInFlight()) return;
         const instTab = document.getElementById('tab-institutions');
         const isInstTabActive = instTab && instTab.classList.contains('active');
         if (isPortalInStreamlitMode()) {
@@ -20699,10 +20734,11 @@ const BASELINE_ERP_TERRITORIES = [];
   }
 
   function isUserActivelyEditingOrSelecting() {
+    if (typeof isStreamlitWriteInFlight === 'function' && isStreamlitWriteInFlight()) return true;
     if (document.querySelector('.modal-overlay.active')) return true;
     const activeEl = document.activeElement;
     if (activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName)) return true;
-    if (document.querySelector('.row-action-menu.open, .inst-action-menu.open, .erp-dropdown-list.open, .erp-search-dropdown.open')) return true;
+    if (document.querySelector('.row-action-menu.open, .inst-action-menu.open, .erp-dropdown-list.open, .erp-search-dropdown.open, .prog-selector-menu.open')) return true;
     if (document.querySelector('#editorTable tbody input[type="checkbox"]:checked')) return true;
     return false;
   }
@@ -20726,7 +20762,7 @@ const BASELINE_ERP_TERRITORIES = [];
                   action: "tree_refresh",
                   activeProgram: activeProgram,
                   silent: true,
-                  timestamp: Date.now()
+                  timestamp: nextStreamlitActionTs()
                 }
               }, "*");
             } catch (_) {}

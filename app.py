@@ -1217,6 +1217,11 @@ def fetch_live_programs(opener):
                         "program_abbreviation": safe_str(r.get("program_abbreviation"))
                     })
             return out
+        except urllib.error.HTTPError as he:
+            print(f"[Streamlit Proxy] fetch_live_programs HTTP {he.code} with {fields_list}: {he}")
+            if he.code in (401, 403, 404):
+                break
+            continue
         except Exception as e:
             print(f"[Streamlit Proxy] fetch_live_programs fallback with {fields_list}: {e}")
             continue
@@ -4172,34 +4177,15 @@ def execute_tree_action(opener, action, payload):
                     pass
                 return "", "", ""
 
-            # Check if Program already exists in ERPNext Program DocType (exact name or program_name match)
-            try:
-                chk_res = call_erpnext_resiliently(
-                    opener,
-                    urllib.request.Request(
-                        f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(prog_name, safe='')}",
-                        headers=headers_json
-                    ),
-                    timeout=8
-                )
-                if chk_res and chk_res.status == 200:
-                    d_name, d_disp, _ = _parse_created_program_resp(chk_res)
-                    if d_name:
-                        st.session_state["active_program"] = d_disp or prog_name
-                        return "success", f'Program "{d_disp or prog_name}" already exists in ERPNext Program DocType and is now active!'
-            except Exception:
-                pass
-
+            # Fast-path POST directly to ERPNext Program DocType (short-circuit immediately on 401/403/404!)
             candidate_bodies = []
             if prog_abbr:
                 candidate_bodies.append({"program_name": prog_name, "program_abbreviation": prog_abbr})
             candidate_bodies.extend([
                 {"program_name": prog_name, "program_abbreviation": derived_abbr},
                 {"program_name": prog_name},
-                {"name": prog_name, "program_name": prog_name, "program_abbreviation": derived_abbr},
-                {"title": prog_name},
-                {"program": prog_name},
             ])
+            fatal_http_stop = False
             for c_body in candidate_bodies:
                 try:
                     p_req = urllib.request.Request(
@@ -4208,7 +4194,7 @@ def execute_tree_action(opener, action, payload):
                         headers=headers_json,
                         method="POST"
                     )
-                    p_res = call_erpnext_resiliently(opener, p_req, timeout=12)
+                    p_res = call_erpnext_resiliently(opener, p_req, timeout=10)
                     if p_res and p_res.status in [200, 201]:
                         d_name, d_disp, d_abbr = _parse_created_program_resp(p_res)
                         created_doc_name = d_name or prog_name
@@ -4222,12 +4208,15 @@ def execute_tree_action(opener, action, payload):
                         created_doc_name = prog_name
                         created_prog = True
                         break
-                    last_prog_err = err_txt or last_prog_err
+                    last_prog_err = f"HTTP {he.code}: {err_txt}" if err_txt else f"HTTP {he.code} {he.reason}"
+                    if he.code in (401, 403, 404):
+                        fatal_http_stop = True
+                        break
                 except Exception as ex:
                     last_prog_err = str(ex) or last_prog_err
 
-            # Dynamic Schema Fallback: inspect ERPNext Program DocType metadata for custom mandatory fields
-            if not created_prog:
+            # Dynamic Schema Fallback: inspect ERPNext Program DocType metadata ONLY on validation/schema errors (not 401/403/404)
+            if not created_prog and not fatal_http_stop:
                 meta_fields = _inspect_program_doctype_meta(opener)
                 if meta_fields:
                     schema_body = {}
@@ -4253,7 +4242,7 @@ def execute_tree_action(opener, action, payload):
                                             f"{ERPNEXT_SERVER_URL}/api/resource/Company?fields=%5B%22name%22%5D&limit_page_length=5",
                                             headers=headers_json
                                         ),
-                                        timeout=8
+                                        timeout=6
                                     )
                                     c_rows = json.loads(c_res.read().decode("utf-8")).get("data", [])
                                     if isinstance(c_rows, list) and c_rows:
@@ -4274,7 +4263,7 @@ def execute_tree_action(opener, action, payload):
                                     headers=headers_json,
                                     method="POST"
                                 ),
-                                timeout=12
+                                timeout=10
                             )
                             if s_res and s_res.status in [200, 201]:
                                 d_name, d_disp, d_abbr = _parse_created_program_resp(s_res)
@@ -4288,11 +4277,11 @@ def execute_tree_action(opener, action, payload):
                                 created_doc_name = prog_name
                                 created_prog = True
                             else:
-                                last_prog_err = err_s or last_prog_err
+                                last_prog_err = f"HTTP {he_s.code}: {err_s}" if err_s else last_prog_err
                         except Exception as ex_s:
                             last_prog_err = str(ex_s) or last_prog_err
 
-            if not created_prog:
+            if not created_prog and not fatal_http_stop:
                 try:
                     ins_doc = {"doctype": "Program", "program_name": prog_name, "program_abbreviation": derived_abbr}
                     ins_req = urllib.request.Request(
@@ -4301,7 +4290,7 @@ def execute_tree_action(opener, action, payload):
                         headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
                         method="POST"
                     )
-                    ins_res = call_erpnext_resiliently(opener, ins_req, timeout=12)
+                    ins_res = call_erpnext_resiliently(opener, ins_req, timeout=10)
                     if ins_res and ins_res.status in [200, 201]:
                         d_name, d_disp, d_abbr = _parse_created_program_resp(ins_res)
                         created_doc_name = d_name or prog_name
@@ -4309,7 +4298,8 @@ def execute_tree_action(opener, action, payload):
                         created_abbr = d_abbr or derived_abbr
                         created_prog = True
                 except urllib.error.HTTPError as he_i:
-                    last_prog_err = _extract_erp_http_error(he_i) or last_prog_err
+                    err_i = _extract_erp_http_error(he_i)
+                    last_prog_err = f"HTTP {he_i.code}: {err_i}" if err_i else last_prog_err
                 except Exception as ex_i:
                     last_prog_err = str(ex_i) or last_prog_err
 
@@ -4362,19 +4352,20 @@ def execute_tree_action(opener, action, payload):
 
             if created_prog:
                 st.session_state["active_program"] = created_display_name or prog_name
-                if isinstance(st.session_state.get("live_programs"), list):
-                    if not any(
-                        isinstance(p, dict) and (
-                            safe_str(p.get("name")).lower() == (created_doc_name or prog_name).lower()
-                            or safe_str(p.get("program_name")).lower() == (created_display_name or prog_name).lower()
-                        )
-                        for p in st.session_state["live_programs"]
-                    ):
-                        st.session_state["live_programs"].append({
-                            "name": created_doc_name or prog_name,
-                            "program_name": created_display_name or prog_name,
-                            "program_abbreviation": created_abbr or ""
-                        })
+                if not isinstance(st.session_state.get("live_programs"), list):
+                    st.session_state["live_programs"] = []
+                if not any(
+                    isinstance(p, dict) and (
+                        safe_str(p.get("name")).lower() == (created_doc_name or prog_name).lower()
+                        or safe_str(p.get("program_name")).lower() == (created_display_name or prog_name).lower()
+                    )
+                    for p in st.session_state["live_programs"]
+                ):
+                    st.session_state["live_programs"].append({
+                        "name": created_doc_name or prog_name,
+                        "program_name": created_display_name or prog_name,
+                        "program_abbreviation": created_abbr or ""
+                    })
                 return "success", f'Program "{created_display_name or prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
             return "error", f'Could not create Program "{prog_name}" in ERPNext Program DocType on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
 
@@ -5000,11 +4991,20 @@ if component_val and isinstance(component_val, dict):
                 st.session_state["opener"] = opener
             if action == "doctor_transfer" and component_val.get("program"):
                 st.session_state["active_program"] = component_val.get("program")
-            status, msg = execute_tree_action(opener, action, component_val)
+            try:
+                status, msg = execute_tree_action(opener, action, component_val)
+            except Exception as act_ex:
+                status, msg = "error", f"ERPNext action error ({action}): {act_ex}"
             opener = st.session_state.get("opener") or get_authenticated_opener()
             if opener:
                 st.session_state["opener"] = opener
-                _sync_live_masterlists(opener, core_only=(action == "tree_refresh" and bool(component_val.get("silent"))))
+                if action in ("program_create", "program_edit", "program_delete"):
+                    # Fast targeted Program sync so Program actions return immediately without waiting on all 12 DocTypes
+                    fresh_progs = fetch_live_programs(opener)
+                    if fresh_progs is not None:
+                        st.session_state["live_programs"] = fresh_progs
+                else:
+                    _sync_live_masterlists(opener, core_only=(action == "tree_refresh" and bool(component_val.get("silent"))))
 
                 t_count = len(st.session_state.get("live_territories") or [])
                 if action == "tree_refresh":
