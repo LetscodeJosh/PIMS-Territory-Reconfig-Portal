@@ -855,19 +855,24 @@ def verify_erpnext_credentials(usr, pwd, client_failed_attempts=0):
     }, opener
 
 def _post_territory_status_comment(opener, terr_name, target_status, headers_json, reason=""):
-    """Persists authoritative Territory operational status (Active/Vacant/Inactive) in ERPNext Comment DocType."""
+    """
+    Persists authoritative Territory operational status (Active/Vacant/Inactive) in ERPNext Comment DocType.
+    Uses plain-text token + subject (which survive Frappe bleach HTML sanitization) with add_comment RPC fallback.
+    """
     clean_name = safe_str(terr_name)
     clean_status = safe_str(target_status)
     if not opener or not clean_name or clean_status not in ("Active", "Vacant", "Inactive"):
-        return
+        return False
+    reason_suffix = f" — {safe_str(reason)}" if safe_str(reason) else ""
+    content = f"<p><strong>[PIMS Territory Status]</strong> Status set to <b>{clean_status}</b>{reason_suffix} [PIMS_TERR_STATUS:{clean_status}]</p>"
+    subj = f"PIMS_TERR_STATUS:{clean_status}"
     try:
-        meta_json = json.dumps({"status": clean_status, "reason": safe_str(reason)})
-        content = f"<p><strong>[PIMS Territory Status]</strong> Status set to <b>{clean_status}</b>{(' — ' + safe_str(reason)) if reason else ''}.</p><!--PIMS_TERR_STATUS:{meta_json}-->"
         com_body = json.dumps({
             "doctype": "Comment",
             "comment_type": "Comment",
             "reference_doctype": "Territory",
             "reference_name": clean_name,
+            "subject": subj,
             "content": content
         }).encode("utf-8")
         com_req = urllib.request.Request(
@@ -876,9 +881,62 @@ def _post_territory_status_comment(opener, terr_name, target_status, headers_jso
             headers=headers_json,
             method="POST"
         )
-        call_erpnext_resiliently(opener, com_req, timeout=8)
+        res = call_erpnext_resiliently(opener, com_req, timeout=8)
+        if res and res.status in [200, 201]:
+            return True
     except Exception as ex:
-        print(f"[Territory Status Comment Notice] {clean_name} -> {clean_status}: {ex}")
+        print(f"[Territory Status Comment REST Notice] {clean_name} -> {clean_status}: {ex}")
+
+    # Fallback: Frappe Desk add_comment endpoint (works for standard non-System-Manager roles)
+    try:
+        form_data = urllib.parse.urlencode({
+            "reference_doctype": "Territory",
+            "reference_name": clean_name,
+            "content": content,
+            "comment_email": safe_str((st.session_state.get("auth_response") or {}).get("user", {}).get("email")) or "Administrator",
+            "comment_by": safe_str((st.session_state.get("auth_response") or {}).get("user", {}).get("full_name")) or "SFE Lead"
+        }).encode("utf-8")
+        rpc_req = urllib.request.Request(
+            f"{ERPNEXT_SERVER_URL}/api/method/frappe.desk.form.utils.add_comment",
+            data=form_data,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST"
+        )
+        rpc_res = call_erpnext_resiliently(opener, rpc_req, timeout=8)
+        if rpc_res and rpc_res.status in [200, 201]:
+            return True
+    except Exception as ex2:
+        print(f"[Territory Status Comment RPC Notice] {clean_name} -> {clean_status}: {ex2}")
+    return False
+
+
+def _extract_territory_status_from_comment(comment_row):
+    """Extracts Active/Vacant/Inactive from subject, plain-text token, visible prose, or legacy HTML comment."""
+    if not isinstance(comment_row, dict):
+        return ""
+    subj = safe_str(comment_row.get("subject"))
+    if subj.upper().startswith("PIMS_TERR_STATUS:"):
+        cand = subj.split(":", 1)[1].strip().title()
+        if cand in ("Active", "Vacant", "Inactive"):
+            return cand
+    raw_c = safe_str(comment_row.get("content"))
+    if not raw_c:
+        return ""
+    m_tok = re.search(r"\[PIMS_TERR_STATUS:(Active|Vacant|Inactive)\]", raw_c, re.IGNORECASE)
+    if m_tok:
+        return m_tok.group(1).title()
+    m_prose = re.search(r"\[PIMS Territory Status\][\s\S]*?Status set to\s*(?:<[^>]+>\s*)*(Active|Vacant|Inactive)\b", raw_c, re.IGNORECASE)
+    if m_prose:
+        return m_prose.group(1).title()
+    m_legacy = re.search(r"<!--PIMS_TERR_STATUS:(\{.*?\})-->", raw_c, re.DOTALL)
+    if m_legacy:
+        try:
+            st_val = safe_str(json.loads(m_legacy.group(1)).get("status")).title()
+            if st_val in ("Active", "Vacant", "Inactive"):
+                return st_val
+        except Exception:
+            pass
+    return ""
 
 
 def _hydrate_territory_status_from_comments(opener, territories):
@@ -887,10 +945,9 @@ def _hydrate_territory_status_from_comments(opener, territories):
         return territories
     comment_status_map = {}
     try:
-        c_fields = urllib.parse.quote(json.dumps(["reference_name", "content", "creation"]))
+        c_fields = urllib.parse.quote(json.dumps(["reference_name", "content", "subject", "creation"]))
         c_filters = urllib.parse.quote(json.dumps([
-            ["Comment", "reference_doctype", "=", "Territory"],
-            ["Comment", "comment_type", "=", "Comment"]
+            ["Comment", "reference_doctype", "=", "Territory"]
         ]))
         c_url = f"{ERPNEXT_SERVER_URL}/api/resource/Comment?fields={c_fields}&filters={c_filters}&order_by=creation%20asc&limit_page_length=2500"
         c_req = urllib.request.Request(c_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
@@ -899,18 +956,11 @@ def _hydrate_territory_status_from_comments(opener, territories):
         if isinstance(c_rows, list):
             for c in c_rows:
                 ref = safe_str(c.get("reference_name"))
-                raw_c = safe_str(c.get("content"))
-                if not ref or "<!--PIMS_TERR_STATUS:" not in raw_c:
+                if not ref:
                     continue
-                m = re.search(r"<!--PIMS_TERR_STATUS:(\{.*?\})-->", raw_c, re.DOTALL)
-                if m:
-                    try:
-                        parsed = json.loads(m.group(1))
-                        st_val = safe_str(parsed.get("status"))
-                        if st_val in ("Active", "Vacant", "Inactive"):
-                            comment_status_map[ref] = st_val
-                    except Exception:
-                        pass
+                st_val = _extract_territory_status_from_comment(c)
+                if st_val:
+                    comment_status_map[ref] = st_val
     except Exception as ex:
         print(f"[Territory Status Hydrate Notice] {ex}")
 
@@ -1065,6 +1115,41 @@ def fetch_live_departments(opener):
 
 def fetch_live_designations(opener):
     return _fetch_live_doctype_names(opener, "Designation", limit=500)
+
+
+def fetch_live_programs(opener):
+    """Fetches live Programs directly from ERPNext Program DocType (returns [] if empty or absent)."""
+    if not opener:
+        return []
+    for fields_list in [
+        ["name", "program_name", "program_abbreviation"],
+        ["name", "program_name"],
+        ["name"]
+    ]:
+        try:
+            fields = urllib.parse.quote(json.dumps(fields_list))
+            url = f"{ERPNEXT_SERVER_URL}/api/resource/Program?fields={fields}&order_by=name%20asc&limit_page_length=500"
+            req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+            res = call_erpnext_resiliently(opener, req, timeout=10)
+            rows = json.loads(res.read().decode("utf-8")).get("data", [])
+            if isinstance(rows, list):
+                out = []
+                seen = set()
+                for r in rows:
+                    if not isinstance(r, dict):
+                        continue
+                    pname = safe_str(r.get("program_name") or r.get("name"))
+                    if pname and pname.lower() not in seen:
+                        seen.add(pname.lower())
+                        out.append({
+                            "name": safe_str(r.get("name")) or pname,
+                            "program_name": pname,
+                            "program_abbreviation": safe_str(r.get("program_abbreviation"))
+                        })
+                return out
+        except Exception:
+            continue
+    return []
 
 
 def fetch_live_hcp_accounts(opener):
@@ -3870,6 +3955,181 @@ def execute_tree_action(opener, action, payload):
 
             return "error", f'Could not create Sales Person "{sp_name}" on {get_server_display_name()}: {err_msg}'
 
+        elif action == "sales_person_edit":
+            old_sp = safe_str(payload.get("old_name") or payload.get("sales_person_name") or payload.get("name"))
+            new_sp = safe_str(payload.get("new_name")) or old_sp
+            has_dist = ("custom_district" in payload) or ("district" in payload)
+            new_dist = safe_str(payload.get("custom_district") if "custom_district" in payload else payload.get("district")) if has_dist else None
+            if not old_sp or not new_sp:
+                return "error", "Sales Person Name cannot be blank."
+
+            _ensure_district_custom_fields(opener, headers_json)
+            effective_sp = old_sp
+            renamed_ok = False
+            if new_sp != old_sp:
+                # Collision check before renaming
+                existing_target = _find_existing_sales_person(opener, new_sp, headers_json)
+                if existing_target and safe_str(existing_target.get("name")).lower() != old_sp.lower():
+                    return "error", f'Sales Person "{new_sp}" already exists on {get_server_display_name()}.'
+                try:
+                    sp_form = urllib.parse.urlencode({
+                        "doctype": "Sales Person",
+                        "old_name": old_sp,
+                        "new_name": new_sp
+                    }).encode("utf-8")
+                    sp_req = urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.rename_doc",
+                        data=sp_form,
+                        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                        method="POST"
+                    )
+                    sp_res = call_erpnext_resiliently(opener, sp_req, timeout=12)
+                    if sp_res and sp_res.status == 200:
+                        renamed_ok = True
+                        effective_sp = new_sp
+                        try:
+                            call_erpnext_resiliently(opener, urllib.request.Request(
+                                f"{ERPNEXT_SERVER_URL}/api/resource/Sales%20Person/{urllib.parse.quote(new_sp, safe='')}",
+                                data=json.dumps({"sales_person_name": new_sp}).encode("utf-8"),
+                                headers=headers_json,
+                                method="PUT"
+                            ), timeout=10)
+                        except Exception:
+                            pass
+                except urllib.error.HTTPError as he:
+                    return "error", f'Could not rename Sales Person "{old_sp}" to "{new_sp}" on {get_server_display_name()}: {_extract_erp_http_error(he)}'
+                except Exception as ex:
+                    return "error", f'Could not rename Sales Person "{old_sp}" to "{new_sp}" on {get_server_display_name()}: {str(ex)}'
+                if not renamed_ok:
+                    return "error", f'ERPNext rejected renaming Sales Person "{old_sp}" to "{new_sp}".'
+
+                # Sync any Territory records pointing to old_sp -> new_sp (preserving custom_user_id)
+                try:
+                    live_terrs = fetch_live_territories(opener)
+                    for lt in (live_terrs or []):
+                        if isinstance(lt, dict) and safe_str(lt.get("territory_manager")).lower() == old_sp.lower():
+                            t_id = safe_str(lt.get("name"))
+                            if t_id:
+                                t_put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_id, safe='')}"
+                                t_body = {"territory_manager": new_sp}
+                                uid_res = _resolve_medrep_user_id_from_sales_person(opener, new_sp, headers_json)
+                                if uid_res:
+                                    t_body["custom_user_id"] = uid_res
+                                try:
+                                    call_erpnext_resiliently(opener, urllib.request.Request(
+                                        t_put_url,
+                                        data=json.dumps(t_body).encode("utf-8"),
+                                        headers=headers_json,
+                                        method="PUT"
+                                    ), timeout=8)
+                                except Exception:
+                                    try:
+                                        call_erpnext_resiliently(opener, urllib.request.Request(
+                                            t_put_url,
+                                            data=json.dumps({"territory_manager": new_sp}).encode("utf-8"),
+                                            headers=headers_json,
+                                            method="PUT"
+                                        ), timeout=8)
+                                    except Exception:
+                                        pass
+                except Exception:
+                    pass
+
+            if new_dist is not None:
+                try:
+                    call_erpnext_resiliently(opener, urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/resource/Sales%20Person/{urllib.parse.quote(effective_sp, safe='')}",
+                        data=json.dumps({"custom_district": new_dist}).encode("utf-8"),
+                        headers=headers_json,
+                        method="PUT"
+                    ), timeout=10)
+                except urllib.error.HTTPError as he_d:
+                    if not renamed_ok:
+                        return "error", f'Could not update District for "{effective_sp}" on {get_server_display_name()}: {_extract_erp_http_error(he_d)}'
+                except Exception as ex_d:
+                    if not renamed_ok:
+                        return "error", f'Could not update District for "{effective_sp}" on {get_server_display_name()}: {str(ex_d)}'
+
+            dist_msg = f' (District: {new_dist})' if new_dist else ''
+            if renamed_ok:
+                return "success", f'Sales Person renamed "{old_sp}" -> "{new_sp}"{dist_msg} on {get_server_display_name()}!'
+            return "success", f'Sales Person "{effective_sp}" updated{dist_msg} on {get_server_display_name()}!'
+
+        elif action == "program_create":
+            prog_name = safe_str(payload.get("program_name") or payload.get("name"))
+            prog_abbr = safe_str(payload.get("program_abbreviation") or payload.get("abbreviation"))
+            if not prog_name:
+                return "error", "Program Name cannot be blank."
+
+            created_prog = False
+            last_prog_err = ""
+            # Check if Program already exists in ERPNext Program DocType
+            try:
+                chk_res = call_erpnext_resiliently(
+                    opener,
+                    urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(prog_name, safe='')}",
+                        headers=headers_json
+                    ),
+                    timeout=8
+                )
+                if chk_res and chk_res.status == 200:
+                    return "success", f'Program "{prog_name}" already exists in ERPNext Program DocType and is now active!'
+            except Exception:
+                pass
+
+            candidate_bodies = [
+                {"program_name": prog_name, **({"program_abbreviation": prog_abbr} if prog_abbr else {})},
+                {"program_name": prog_name},
+                {"name": prog_name, "program_name": prog_name},
+                {"title": prog_name},
+                {"program": prog_name},
+            ]
+            for c_body in candidate_bodies:
+                try:
+                    p_req = urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                        data=json.dumps(c_body).encode("utf-8"),
+                        headers=headers_json,
+                        method="POST"
+                    )
+                    p_res = call_erpnext_resiliently(opener, p_req, timeout=12)
+                    if p_res and p_res.status in [200, 201]:
+                        created_prog = True
+                        break
+                except urllib.error.HTTPError as he:
+                    err_txt = _extract_erp_http_error(he)
+                    if "DuplicateEntryError" in err_txt:
+                        created_prog = True
+                        break
+                    last_prog_err = err_txt or last_prog_err
+                except Exception as ex:
+                    last_prog_err = str(ex) or last_prog_err
+
+            if not created_prog:
+                try:
+                    ins_doc = {"doctype": "Program", "program_name": prog_name}
+                    if prog_abbr:
+                        ins_doc["program_abbreviation"] = prog_abbr
+                    ins_req = urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.insert",
+                        data=urllib.parse.urlencode({"doc": json.dumps(ins_doc)}).encode("utf-8"),
+                        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                        method="POST"
+                    )
+                    ins_res = call_erpnext_resiliently(opener, ins_req, timeout=12)
+                    if ins_res and ins_res.status in [200, 201]:
+                        created_prog = True
+                except urllib.error.HTTPError as he_i:
+                    last_prog_err = _extract_erp_http_error(he_i) or last_prog_err
+                except Exception as ex_i:
+                    last_prog_err = str(ex_i) or last_prog_err
+
+            if created_prog:
+                st.session_state["active_program"] = prog_name
+                return "success", f'Program "{prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
+            return "error", f'Could not create Program "{prog_name}" in ERPNext Program DocType on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
+
         elif action == "employee_create":
             first_name = safe_str(payload.get("first_name"))
             if not first_name:
@@ -4079,6 +4339,7 @@ def _sync_live_masterlists(opener, core_only=False):
         "live_employees": fetch_live_employees,
         "live_users": fetch_live_users,
         "live_hcp_accounts": fetch_live_hcp_accounts,
+        "live_programs": fetch_live_programs,
     }
     full_specs = {
         **core_specs,
@@ -4197,6 +4458,8 @@ if "live_departments" not in st.session_state:
     st.session_state["live_departments"] = None
 if "live_designations" not in st.session_state:
     st.session_state["live_designations"] = None
+if "live_programs" not in st.session_state:
+    st.session_state["live_programs"] = None
 if "tree_sync_event" not in st.session_state:
     st.session_state["tree_sync_event"] = None
 if "last_action_timestamp" not in st.session_state:
@@ -4221,6 +4484,7 @@ component_val = portal_component(
     live_distributions=st.session_state["live_distributions"],
     live_departments=st.session_state["live_departments"],
     live_designations=st.session_state["live_designations"],
+    live_programs=st.session_state["live_programs"],
     tree_sync_event=st.session_state["tree_sync_event"],
     key="pims_portal_app"
 )
@@ -4296,6 +4560,7 @@ if component_val and isinstance(component_val, dict):
             st.session_state["live_distributions"] = None
             st.session_state["live_departments"] = None
             st.session_state["live_designations"] = None
+            st.session_state["live_programs"] = None
             st.session_state["tree_sync_event"] = None
             st.session_state["session_token"] = None
             st.rerun()
@@ -4328,7 +4593,7 @@ if component_val and isinstance(component_val, dict):
             "tree_rename", "bulk_tree_rename", "tree_delete",
             "territory_toggle_status", "territory_deactivate",
             "bulk_decommission", "bulk_archive", "resignation_handover",
-            "tree_refresh", "sales_person_create", "employee_create", "doctor_transfer"
+            "tree_refresh", "sales_person_create", "sales_person_edit", "program_create", "employee_create", "doctor_transfer"
         ]:
             opener = st.session_state.get("opener")
             if not opener:

@@ -748,6 +748,7 @@
     if (docEl) docEl.innerText = `${docCount} Doctors Preserved`;
 
     const defaultTarget = presetStatus || (currentStatus === 'Inactive' ? 'Active' : 'Inactive');
+    window._pendingInactiveTargetStatus = defaultTarget;
     const statusSel = document.getElementById('inactiveTargetStatusSelect');
     if (statusSel) statusSel.value = defaultTarget;
     if (typeof onInactiveModalStatusChange === 'function') {
@@ -796,7 +797,8 @@
     const code = codeInp ? codeInp.value : '';
     if (!code) return;
     const statusSel = document.getElementById('inactiveTargetStatusSelect');
-    const targetStatus = statusSel ? statusSel.value : 'Inactive';
+    const targetStatus = window._pendingInactiveTargetStatus || (statusSel && statusSel.value) || 'Inactive';
+    window._pendingInactiveTargetStatus = '';
     closeTagInactiveModal();
     setTerritoryOperationalStatus(code, targetStatus);
   }
@@ -2715,6 +2717,95 @@
     color: #EF4444;
   }
 
+  .erp-open-link-btn {
+    position: absolute;
+    right: 26px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: #94A3B8;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1;
+    display: none;
+    padding: 3px 5px;
+    border-radius: 4px;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .erp-open-link-btn:hover {
+    color: #38BDF8;
+    background: rgba(56, 189, 248, 0.14);
+  }
+
+  .erp-has-open-link .erp-clear-btn {
+    right: 48px;
+  }
+
+  .erp-has-open-link .erp-search-input-box {
+    padding-right: 70px;
+  }
+
+  /* Clean dark ERPNext-style Parent Sales Person dropdown (matching Image 5) */
+  .erp-dark-dropdown .erp-search-input-box {
+    background: #27272A !important;
+    border: 1px solid #3F3F46 !important;
+    color: #FFFFFF !important;
+  }
+  .erp-dark-dropdown .erp-search-input-box::placeholder {
+    color: #71717A;
+  }
+  .erp-dark-dropdown .erp-search-input-box:focus {
+    border-color: #38BDF8 !important;
+    box-shadow: 0 0 0 1px #38BDF8 !important;
+  }
+  .erp-dark-dropdown .erp-search-chevron,
+  .erp-dark-dropdown .erp-clear-btn {
+    color: #A1A1AA;
+  }
+  .erp-dark-dropdown .erp-dropdown-menu {
+    background: #1C1C20 !important;
+    border: 1px solid #3F3F46 !important;
+    border-radius: 8px !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72) !important;
+    max-height: 260px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px !important;
+    scrollbar-width: thin;
+    scrollbar-color: #52525B #1C1C20;
+  }
+  .erp-dark-dropdown .erp-dropdown-item {
+    padding: 9px 12px !important;
+    margin: 2px 0 !important;
+    border-radius: 6px !important;
+  }
+  .erp-dark-dropdown .erp-dropdown-item:hover,
+  .erp-dark-dropdown .erp-dropdown-item.focused {
+    background: #27272A !important;
+  }
+  .erp-dark-dropdown .erp-dropdown-item-title {
+    color: #F4F4F5 !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.15px;
+  }
+  .erp-dark-dropdown .erp-dropdown-item-sub {
+    color: #A1A1AA !important;
+    font-size: 12px !important;
+    margin-top: 2px !important;
+  }
+  .erp-dark-dropdown .erp-dropdown-filter-footer {
+    padding: 9px 12px 6px 12px;
+    margin-top: 4px;
+    border-top: 1px solid #2D2D34;
+    font-size: 11.5px;
+    color: #A1A1AA;
+    line-height: 1.4;
+  }
+
   .erp-dropdown-menu {
     position: absolute;
     top: calc(100% + 4px);
@@ -3424,12 +3515,16 @@
   <div class="header-controls">
     <div class="select-group" id="headerProgramGroup" style="display:none;">
       <label>Program:</label>
-      <select id="programSelect" onchange="switchProgram()">
-        <option value="Abbott Diabetes Care">Abbott Diabetes Care</option>
-        <option value="Bayer Consumer Health">Bayer Consumer Health</option>
-        <option value="RiteMed">RiteMed</option>
-        <option value="Vivaro">Vivaro</option>
-      </select>
+      <div style="display:inline-flex; align-items:center; gap:6px;">
+        <select id="programSelect" onchange="switchProgram()">
+          <option value="Abbott Diabetes Care">Abbott Diabetes Care</option>
+          <option value="Bayer Consumer Health">Bayer Consumer Health</option>
+          <option value="RiteMed">RiteMed</option>
+          <option value="Vivaro">Vivaro</option>
+          <option value="__CREATE_NEW_PROGRAM__">+ Create New Program...</option>
+        </select>
+        <button type="button" id="btnAddNewProgramHeader" onclick="openNewProgramModal()" title="Create New Program in ERPNext Program DocType" style="height:30px; padding:0 9px; border-radius:6px; border:1px solid rgba(56,189,248,0.45); background:rgba(56,189,248,0.16); color:#E0F2FE; font-size:12px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:4px; white-space:nowrap;">+ New</button>
+      </div>
     </div>
 
     <!-- Theme permanently locked to Enterprise Light Mode per SFE standard -->
@@ -4374,10 +4469,11 @@
     <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
       <div class="form-group">
         <label>Territory Manager <span style="color:#EF4444;">*</span>:</label>
-        <div class="erp-search-container" id="editManagerContainer">
+        <div class="erp-search-container erp-has-open-link" id="editManagerContainer">
           <input type="hidden" id="editManagerInput" value="">
           <input type="text" id="editManagerDisplay" class="erp-search-input-box" placeholder="Search or select Sales Person..." autocomplete="off" onfocus="openErpDropdown('editManager', true)" onclick="toggleErpDropdown('editManager', event)" oninput="onErpSearchInput('editManager')">
-          <button type="button" class="erp-clear-btn" id="editManagerClear" onclick="clearErpSelection('editManager')">✕</button>
+          <button type="button" class="erp-clear-btn" id="editManagerClear" onclick="clearErpSelection('editManager')" title="Clear selection">✕</button>
+          <button type="button" class="erp-open-link-btn" id="editManagerOpenLink" onclick="openEditSalesPersonFromField('editManager', event)" title="Open Link — Edit Sales Person">&rarr;</button>
           <span class="erp-search-chevron" onclick="toggleErpDropdown('editManager', event)">▼</span>
           <div class="erp-dropdown-menu" id="editManagerMenu"></div>
         </div>
@@ -5163,6 +5259,19 @@ const BASELINE_ERP_TERRITORIES = [];
   // very END of this script, after every top-level let/const is initialized.
 
   // Resolve all allowed territory codes for a given program (baseline + branch descendants)
+  function ensureProgramRegistered(programName) {
+    const clean = String(programName || '').trim();
+    if (!clean) return;
+    if (!LIVE_DATA[clean]) {
+      LIVE_DATA[clean] = {
+        territoryBranch: clean,
+        salesBranch: 'Sales Team',
+        territories: [],
+        accounts: []
+      };
+    }
+  }
+
   function normalizeProgramName(rawProg) {
     if (!rawProg || typeof rawProg !== 'string') return null;
     const low = rawProg.trim().toLowerCase();
@@ -5170,7 +5279,54 @@ const BASELINE_ERP_TERRITORIES = [];
     if (low.includes('bayer') || low === 'bch') return 'Bayer Consumer Health';
     if (low.includes('ritemed') || low.includes('rite med') || low === 'rtmd') return 'RiteMed';
     if (low.includes('vivaro') || low === 'vhsi') return 'Vivaro';
+    for (const k of Object.keys(LIVE_DATA || {})) {
+      if (k && low === k.toLowerCase()) return k;
+    }
     return null;
+  }
+
+  function rebuildProgramSelectOptions(liveProgramsList, selectProgramName) {
+    const sel = document.getElementById('programSelect');
+    if (!sel) return;
+    const seen = new Set();
+    const ordered = [];
+    const addProg = (pName) => {
+      const clean = String(pName || '').trim();
+      if (!clean || clean === '__CREATE_NEW_PROGRAM__') return;
+      if (seen.has(clean.toLowerCase())) return;
+      seen.add(clean.toLowerCase());
+      ensureProgramRegistered(clean);
+      ordered.push(clean);
+    };
+    // Keep default core programs first for UAT continuity, then merge all live ERPNext Program records
+    ['Abbott Diabetes Care', 'Bayer Consumer Health', 'RiteMed', 'Vivaro'].forEach(addProg);
+    Object.keys(LIVE_DATA || {}).forEach(addProg);
+    if (Array.isArray(liveProgramsList)) {
+      liveProgramsList.forEach(p => {
+        const pn = typeof p === 'string' ? p : (p && (p.program_name || p.name));
+        if (pn) addProg(pn);
+      });
+    }
+    if (selectProgramName) addProg(selectProgramName);
+
+    const desired = selectProgramName || activeProgram || ordered[0] || 'Abbott Diabetes Care';
+    sel.innerHTML = '';
+    ordered.forEach(pName => {
+      const opt = document.createElement('option');
+      opt.value = pName;
+      opt.textContent = pName;
+      sel.appendChild(opt);
+    });
+    const createOpt = document.createElement('option');
+    createOpt.value = '__CREATE_NEW_PROGRAM__';
+    createOpt.textContent = '+ Create New Program...';
+    sel.appendChild(createOpt);
+
+    if (ordered.includes(desired)) {
+      sel.value = desired;
+    } else if (ordered.length > 0) {
+      sel.value = ordered[0];
+    }
   }
 
   function getNodeProgramMap() {
@@ -5572,7 +5728,13 @@ const BASELINE_ERP_TERRITORIES = [];
 
   function switchProgram() {
     const progSelect = document.getElementById('programSelect');
+    if (progSelect && progSelect.value === '__CREATE_NEW_PROGRAM__') {
+      progSelect.value = activeProgram || 'Abbott Diabetes Care';
+      if (typeof openNewProgramModal === 'function') openNewProgramModal();
+      return;
+    }
     if (progSelect && progSelect.value) {
+      ensureProgramRegistered(progSelect.value);
       activeProgram = progSelect.value;
     }
     const titleEl = document.getElementById('activeProgTitle');
@@ -6559,14 +6721,29 @@ const BASELINE_ERP_TERRITORIES = [];
         const liveDistributions = event.data.args ? event.data.args.live_distributions : null;
         const liveDepartments = event.data.args ? event.data.args.live_departments : null;
         const liveDesignations = event.data.args ? event.data.args.live_designations : null;
+        const livePrograms = event.data.args ? event.data.args.live_programs : null;
         const treeSync = event.data.args ? event.data.args.tree_sync_event : null;
 
-        // 1b. Process Live ERPNext Reference DocTypes (Item Group, Fiscal Year, Monthly Distribution, Department, Designation)
+        // 1b. Process Live ERPNext Reference DocTypes (Item Group, Fiscal Year, Monthly Distribution, Department, Designation, Program)
         if (Array.isArray(liveItemGroups)) ERP_ITEM_GROUPS = liveItemGroups;
         if (Array.isArray(liveFiscalYears)) ERP_FISCAL_YEARS = liveFiscalYears;
         if (Array.isArray(liveDistributions)) ERP_DISTRIBUTIONS = liveDistributions;
         if (Array.isArray(liveDepartments)) LIVE_ERP_DEPARTMENTS = liveDepartments;
         if (Array.isArray(liveDesignations)) LIVE_ERP_DESIGNATIONS = liveDesignations;
+        if (Array.isArray(livePrograms) && typeof rebuildProgramSelectOptions === 'function') {
+          const pendingNewProg = window.pendingCreatedProgramName || '';
+          if (pendingNewProg && livePrograms.some(p => {
+            const pn = typeof p === 'string' ? p : (p && (p.program_name || p.name));
+            return pn && pn.toLowerCase() === pendingNewProg.toLowerCase();
+          })) {
+            window.pendingCreatedProgramName = '';
+            rebuildProgramSelectOptions(livePrograms, pendingNewProg);
+            activeProgram = pendingNewProg;
+            if (typeof switchProgram === 'function') switchProgram();
+          } else {
+            rebuildProgramSelectOptions(livePrograms, activeProgram);
+          }
+        }
 
         // Process Live Doctor Accounts strictly from connected Staging HCP Account DocType (empty [] when none)
         if (liveAccounts && Array.isArray(liveAccounts)) {
@@ -7593,7 +7770,10 @@ const BASELINE_ERP_TERRITORIES = [];
     let filtered = [];
     programTerritories.forEach((row, index) => {
       let isMatch = true;
-      const rowStatus = getTerritoryOperationalStatus(row);
+      const rowTreeNode = Array.isArray(territoryTreeData)
+        ? territoryTreeData.find(t => t && (t.name === (row.activeCode || row.latestPrevCode) || t.territory_name === (row.activeCode || row.latestPrevCode)))
+        : null;
+      const rowStatus = getTerritoryOperationalStatus(row, rowTreeNode);
       if (filterField === 'status') {
         if (rowStatus === 'Active' && !showActive) isMatch = false;
         if (rowStatus === 'Vacant' && !showVacant) isMatch = false;
@@ -7678,7 +7858,10 @@ const BASELINE_ERP_TERRITORIES = [];
           tr.style.backgroundColor = '#EFF6FF';
         }
 
-        const rowStatus = getTerritoryOperationalStatus(row);
+        const rowTreeNodeRender = Array.isArray(territoryTreeData)
+          ? territoryTreeData.find(t => t && (t.name === (row.activeCode || row.latestPrevCode) || t.territory_name === (row.activeCode || row.latestPrevCode)))
+          : null;
+        const rowStatus = getTerritoryOperationalStatus(row, rowTreeNodeRender);
         const repNameClean = cleanRepDisplayName(row.rep) || (rowStatus === 'Vacant' ? 'Vacant Slot (Unassigned)' : 'Unassigned Rep');
         const formattedAssignedMedRep = repNameClean;
         const dynamicDocs = getCoveredDoctorsForTerritory(row);
@@ -10617,6 +10800,7 @@ const BASELINE_ERP_TERRITORIES = [];
     const inp = document.getElementById(fieldId + 'Input');
     const disp = document.getElementById(fieldId + 'Display');
     const clr = document.getElementById(fieldId + 'Clear');
+    const openLinkBtn = document.getElementById(fieldId + 'OpenLink');
     if (inp) {
       inp.value = '';
       if (isParentTerritoryField(fieldId)) {
@@ -10632,6 +10816,7 @@ const BASELINE_ERP_TERRITORIES = [];
       disp.focus();
     }
     if (clr) clr.style.display = 'none';
+    if (openLinkBtn) openLinkBtn.style.display = 'none';
     // HCP App Sync: Clearing Territory Manager (Unassigned/Vacant) also clears linked MedRep User ID
     if (fieldId === 'treeAddManager') {
       const uidInp = document.getElementById('treeAddUserAccountInput');
@@ -10698,6 +10883,7 @@ const BASELINE_ERP_TERRITORIES = [];
     const inp = document.getElementById(fieldId + 'Input');
     const disp = document.getElementById(fieldId + 'Display');
     const clr = document.getElementById(fieldId + 'Clear');
+    const openLinkBtn = document.getElementById(fieldId + 'OpenLink');
     if (inp) {
       inp.value = value;
       if (isParentTerritoryField(fieldId)) {
@@ -10707,6 +10893,7 @@ const BASELINE_ERP_TERRITORIES = [];
     }
     if (disp) disp.value = displayLabel;
     if (clr) clr.style.display = 'block';
+    if (openLinkBtn) openLinkBtn.style.display = (value && !/^unassigned|^vacant/i.test(String(value))) ? 'inline-flex' : 'none';
 
     if (fieldId === 'editParent') {
       const distInp = document.getElementById('editDistrict');
@@ -10878,7 +11065,7 @@ const BASELINE_ERP_TERRITORIES = [];
       menu.appendChild(advRow);
 
     } else if (fieldId === 'newSpParent') {
-      // Parent Sales Person: strictly populate from live connected ERPNext Sales Person DocType records only
+      // Parent Sales Person: strictly live ERPNext Group (is_group = 1) folders, excluding root 'Sales Team' (matching Image 5)
       const currentProg = getSelectedProgramName();
       const spPool = [];
       const seenParents = new Set();
@@ -10887,6 +11074,7 @@ const BASELINE_ERP_TERRITORIES = [];
         const rawKey = String(sObj.name || sObj.sales_person_name || '').trim();
         if (!rawKey) return;
         const lowKey = rawKey.toLowerCase();
+        if (lowKey === 'sales team') return; // Remove 'Sales Team' from selector per UAT specification
         if (seenParents.has(lowKey)) return;
         seenParents.add(lowKey);
         spPool.push(sObj);
@@ -10904,9 +11092,6 @@ const BASELINE_ERP_TERRITORIES = [];
           }
         });
       }
-      if (typeof getProgramScopedSalesPersonPool === 'function') {
-        getProgramScopedSalesPersonPool(currentProg).forEach(pushUniqueParent);
-      }
 
       // Filter by query tokens
       let matches = spPool.filter(s => {
@@ -10915,7 +11100,6 @@ const BASELINE_ERP_TERRITORIES = [];
           s.sales_person_name || '',
           s.name || '',
           s.parent_sales_person || '',
-          s.employee || '',
           s.custom_district || '',
           s.district || ''
         ].join(' ').toLowerCase();
@@ -10926,10 +11110,10 @@ const BASELINE_ERP_TERRITORIES = [];
         if (!rawQ || rawQ.toLowerCase() === 'sales team') return;
         const customItem = document.createElement('div');
         customItem.className = 'erp-dropdown-item';
-        customItem.style.borderTop = '1px solid rgba(148, 163, 184, 0.2)';
+        customItem.style.borderTop = '1px solid #2D2D34';
         customItem.innerHTML = `
-          <div class="erp-dropdown-item-title" style="color:#0284C7; font-weight:700;">+ Add "${escapeHtml(rawQ)}"</div>
-          <div class="erp-dropdown-item-sub">New parent folder (is_group = 1 under Sales Team)</div>
+          <div class="erp-dropdown-item-title" style="color:#38BDF8; font-weight:700;">+ Add "${escapeHtml(rawQ)}"</div>
+          <div class="erp-dropdown-item-sub">New parent folder (Is Group = Yes)</div>
         `;
         customItem.onclick = () => {
           selectErpItem('newSpParent', rawQ, rawQ, { name: rawQ, sales_person_name: rawQ, is_group: 1, parent_sales_person: 'Sales Team', program: currentProg });
@@ -10940,10 +11124,10 @@ const BASELINE_ERP_TERRITORIES = [];
 
       if (matches.length === 0) {
         const emptyDiv = document.createElement('div');
-        emptyDiv.style.cssText = 'padding: 10px 14px; color: #64748B; font-size: 11.5px; font-style: italic;';
+        emptyDiv.style.cssText = 'padding: 10px 12px; color: #A1A1AA; font-size: 12px; font-style: italic;';
         emptyDiv.innerText = rawQ
           ? `No Parent Sales Person matching "${query}"`
-          : 'No data available — leave blank to auto-create under "Sales Team", or type a new folder name';
+          : 'No Parent Sales Person folders available — leave blank or type a new folder name';
         menu.appendChild(emptyDiv);
         appendCustomParentOption();
       } else {
@@ -10952,20 +11136,11 @@ const BASELINE_ERP_TERRITORIES = [];
           item.className = 'erp-dropdown-item';
           const name = s.sales_person_name || s.name;
           const rawParent = (s.parent_sales_person || '').trim();
-          const spDist = (s.custom_district || s.district || '').trim();
-          const subParts = [];
-          if (s.is_group == 1 || s.is_group === true) subParts.push('Folder');
-          if (rawParent && rawParent.toLowerCase() !== 'sales team' && rawParent.toLowerCase() !== currentProg.toLowerCase()) {
-            subParts.push(`Parent: ${rawParent}`);
-          } else if (s.employee) {
-            subParts.push(`Employee: ${s.employee}`);
-          }
-          if (spDist) subParts.push(`District: ${spDist}`);
-          const subLabel = subParts.join(' • ');
+          const subLabel = rawParent || 'Sales Team';
 
           item.innerHTML = `
             <div class="erp-dropdown-item-title">${escapeHtml(name)}</div>
-            ${subLabel ? `<div class="erp-dropdown-item-sub">${escapeHtml(subLabel)}</div>` : ''}
+            <div class="erp-dropdown-item-sub">${escapeHtml(subLabel)}</div>
           `;
           item.onclick = () => {
             selectErpItem('newSpParent', s.name || name, name, s);
@@ -10978,6 +11153,11 @@ const BASELINE_ERP_TERRITORIES = [];
           appendCustomParentOption();
         }
       }
+
+      const filterFooter = document.createElement('div');
+      filterFooter.className = 'erp-dropdown-filter-footer';
+      filterFooter.innerHTML = `Filters applied for <strong style="color:#E4E4E7;">Is Group = Yes</strong>`;
+      menu.appendChild(filterFooter);
 
     } else if (fieldId === 'treeAddManager' || fieldId === 'treeEditManager' || fieldId === 'editManager' || fieldId === 'addManager') {
       // Top Option: Unassigned option for tree manager selection
@@ -11662,6 +11842,197 @@ const BASELINE_ERP_TERRITORIES = [];
     document.getElementById('newSalesPersonModalOverlay').classList.remove('active');
   }
 
+  // --- MODAL: Edit Sales Person (Open Link from Territory Manager → arrow) ---
+  function findLiveSalesPersonRecord(rawName) {
+    const cleanRaw = String(rawName || '').trim();
+    if (!cleanRaw || !Array.isArray(availableSalesPersons)) return null;
+    const lowRaw = cleanRaw.toLowerCase();
+    let exact = availableSalesPersons.find(s =>
+      s && ((String(s.name || '').trim().toLowerCase() === lowRaw) || (String(s.sales_person_name || '').trim().toLowerCase() === lowRaw))
+    );
+    if (exact) return exact;
+    const baseLow = cleanRepDisplayName(cleanRaw).toLowerCase();
+    if (!baseLow) return null;
+    return availableSalesPersons.find(s =>
+      s && cleanRepDisplayName(s.sales_person_name || s.name || '').toLowerCase() === baseLow
+    ) || null;
+  }
+
+  function openEditSalesPersonFromField(fieldId, event) {
+    if (event) {
+      if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+    }
+    const inp = document.getElementById(fieldId + 'Input');
+    const disp = document.getElementById(fieldId + 'Display');
+    const rawVal = (inp && inp.value.trim()) || (disp && disp.value.trim()) || '';
+    if (!rawVal || /^unassigned|^vacant/i.test(rawVal)) {
+      showToast('Select a Territory Manager first to edit their Sales Person record.', 'info');
+      return;
+    }
+    const spRec = findLiveSalesPersonRecord(rawVal);
+    const actualName = spRec ? (spRec.name || spRec.sales_person_name || rawVal) : rawVal;
+    const parentName = (spRec && spRec.parent_sales_person) ? spRec.parent_sales_person : 'Sales Team';
+    const currentDist = (spRec && (spRec.custom_district || spRec.district)) ? String(spRec.custom_district || spRec.district).trim() : '';
+
+    window.activeSpEditTriggerField = fieldId;
+    const origEl = document.getElementById('editSpOrigName');
+    const nameEl = document.getElementById('editSpNewNameInput');
+    const parentEl = document.getElementById('editSpParentReadonly');
+    const distEl = document.getElementById('editSpDistrictInput');
+    const badgeEl = document.getElementById('editSpCurrentNameBadge');
+
+    if (origEl) origEl.value = actualName;
+    if (nameEl) nameEl.value = actualName;
+    if (parentEl) parentEl.value = parentName;
+    if (distEl) distEl.value = currentDist;
+    if (badgeEl) badgeEl.textContent = actualName;
+
+    const overlay = document.getElementById('editSalesPersonModalOverlay');
+    if (overlay) overlay.classList.add('active');
+    setTimeout(() => { if (nameEl) nameEl.focus(); }, 80);
+  }
+
+  function closeEditSalesPersonModal() {
+    const overlay = document.getElementById('editSalesPersonModalOverlay');
+    if (overlay) overlay.classList.remove('active');
+  }
+
+  function submitEditSalesPerson() {
+    const oldName = (document.getElementById('editSpOrigName') || {}).value ? document.getElementById('editSpOrigName').value.trim() : '';
+    const newName = (document.getElementById('editSpNewNameInput') || {}).value ? document.getElementById('editSpNewNameInput').value.trim() : '';
+    const newDist = (document.getElementById('editSpDistrictInput') || {}).value ? document.getElementById('editSpDistrictInput').value.trim() : '';
+    if (!oldName || !newName) {
+      showToast('Sales Person Name cannot be blank!', 'error');
+      return;
+    }
+
+    const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
+    if (inStreamlit) {
+      try {
+        window.parent.postMessage({
+          isStreamlitMessage: true,
+          type: "streamlit:setComponentValue",
+          value: {
+            action: "sales_person_edit",
+            old_name: oldName,
+            new_name: newName,
+            custom_district: newDist,
+            district: newDist,
+            timestamp: Date.now()
+          }
+        }, "*");
+      } catch (_) {}
+    } else {
+      // Standalone mode direct ERPNext API call
+      (async () => {
+        try {
+          if (newName !== oldName) {
+            await fetch('/api/method/frappe.client.rename_doc', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ doctype: 'Sales Person', old_name: oldName, new_name: newName })
+            });
+          }
+          await fetch(`/api/resource/Sales%20Person/${encodeURIComponent(newName)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ sales_person_name: newName, custom_district: newDist })
+          });
+          showToast(`Sales Person "${newName}" updated live on ERPNext!`, 'success');
+        } catch (err) {
+          showToast(`Failed updating Sales Person: ${err.message}`, 'error');
+        }
+      })();
+    }
+
+    // Reflect immediately in triggering Territory Manager field and live in-memory records
+    const triggerField = window.activeSpEditTriggerField;
+    window.activeSpEditTriggerField = null;
+    if (Array.isArray(availableSalesPersons)) {
+      availableSalesPersons.forEach(s => {
+        if (!s) return;
+        if (String(s.name || '').trim().toLowerCase() === oldName.toLowerCase() || String(s.sales_person_name || '').trim().toLowerCase() === oldName.toLowerCase()) {
+          s.name = newName;
+          s.sales_person_name = newName;
+          s.custom_district = newDist;
+          s.district = newDist;
+        }
+      });
+    }
+    if (triggerField && document.getElementById(triggerField + 'Input')) {
+      selectErpItem(triggerField, newName, newName, { name: newName, sales_person_name: newName, custom_district: newDist, district: newDist });
+    }
+    closeEditSalesPersonModal();
+    showToast(`Saving Sales Person "${newName}" to ERPNext...`, 'info', 2500);
+  }
+
+  // --- MODAL: New Program (Creates live record in ERPNext Program DocType) ---
+  function openNewProgramModal() {
+    const nameInp = document.getElementById('newProgramNameInput');
+    const abbrInp = document.getElementById('newProgramAbbrInput');
+    if (nameInp) nameInp.value = '';
+    if (abbrInp) abbrInp.value = '';
+    const overlay = document.getElementById('newProgramModalOverlay');
+    if (overlay) overlay.classList.add('active');
+    setTimeout(() => { if (nameInp) nameInp.focus(); }, 80);
+  }
+
+  function closeNewProgramModal() {
+    const overlay = document.getElementById('newProgramModalOverlay');
+    if (overlay) overlay.classList.remove('active');
+  }
+
+  function submitNewProgram() {
+    const nameInp = document.getElementById('newProgramNameInput');
+    const abbrInp = document.getElementById('newProgramAbbrInput');
+    const progName = nameInp ? nameInp.value.trim() : '';
+    const progAbbr = abbrInp ? abbrInp.value.trim() : '';
+    if (!progName) {
+      showToast('Please enter a Program Name!', 'error');
+      return;
+    }
+
+    ensureProgramRegistered(progName);
+    window.pendingCreatedProgramName = progName;
+    const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
+    if (inStreamlit) {
+      try {
+        window.parent.postMessage({
+          isStreamlitMessage: true,
+          type: "streamlit:setComponentValue",
+          value: {
+            action: "program_create",
+            program_name: progName,
+            program_abbreviation: progAbbr,
+            timestamp: Date.now()
+          }
+        }, "*");
+      } catch (_) {}
+      closeNewProgramModal();
+      rebuildProgramSelectOptions([{ program_name: progName }], progName);
+      activeProgram = progName;
+      switchProgram();
+      showToast(`Creating Program "${progName}" in ERPNext Program DocType...`, 'info', 2500);
+    } else {
+      fetch('/api/resource/Program', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ program_name: progName, ...(progAbbr ? { program_abbreviation: progAbbr } : {}) })
+      }).then(res => {
+        if (res.ok) {
+          rebuildProgramSelectOptions([{ program_name: progName }], progName);
+          activeProgram = progName;
+          switchProgram();
+          showToast(`Program "${progName}" created live in ERPNext Program DocType!`, 'success');
+        } else {
+          showToast(`ERPNext rejected creating Program "${progName}".`, 'error');
+        }
+      }).catch(err => showToast(`Program creation error: ${err.message}`, 'error'));
+      closeNewProgramModal();
+    }
+  }
+
   async function submitNewSalesPerson() {
     const spName = document.getElementById('newSpNameInput').value.trim();
     if (!spName) {
@@ -11669,7 +12040,8 @@ const BASELINE_ERP_TERRITORIES = [];
       return;
     }
 
-    const empId = document.getElementById('newSpEmployeeInput').value.trim();
+    const empEl = document.getElementById('newSpEmployeeInput');
+    const empId = empEl ? empEl.value.trim() : '';
     const userAcc = document.getElementById('newSpUserAccountInput') ? document.getElementById('newSpUserAccountInput').value.trim() : '';
 
     // Allow selecting OR typing a Parent Sales Person folder directly (leave empty to let backend resolve/bootstrap live ERPNext root)
@@ -11678,20 +12050,23 @@ const BASELINE_ERP_TERRITORIES = [];
     const inStreamlit = Boolean(isStreamlitActive || (window.parent && window.parent !== window));
     const parentSp = parentSpInpVal || parentSpDispVal || (inStreamlit ? '' : 'Sales Team');
     const spDistrict = document.getElementById('newSpDistrictInput') ? document.getElementById('newSpDistrictInput').value.trim() : '';
-    const commRate = parseFloat(document.getElementById('newSpCommissionInput').value) || 0;
-    const isGrp = document.getElementById('newSpIsGroup').checked ? 1 : 0;
-    const isEnabled = document.getElementById('newSpEnabled').checked ? 1 : 0;
+    const commEl = document.getElementById('newSpCommissionInput');
+    const commRate = commEl ? (parseFloat(commEl.value) || 0) : 0;
+    const isGrp = document.getElementById('newSpIsGroup') && document.getElementById('newSpIsGroup').checked ? 1 : 0;
+    const isEnabled = document.getElementById('newSpEnabled') ? (document.getElementById('newSpEnabled').checked ? 1 : 0) : 1;
 
-    // Collect child table targets (ERPNext Target Detail parity)
-    const targets = newSpTargetsList
-      .filter(t => (t.item_group && t.item_group.trim()) || t.target_qty || t.target_amount)
-      .map(t => ({
-        item_group: (t.item_group || 'All Item Groups').trim(),
-        fiscal_year: t.fiscal_year || '2026',
-        target_qty: parseFloat(t.target_qty) || 0,
-        target_amount: parseFloat(t.target_amount) || 0,
-        distribution_id: t.distribution_id || 'Evenly Distributed'
-      }));
+    // Collect child table targets (empty when Targets section is omitted for streamlined modal)
+    const targets = Array.isArray(newSpTargetsList)
+      ? newSpTargetsList
+          .filter(t => (t.item_group && t.item_group.trim()) || t.target_qty || t.target_amount)
+          .map(t => ({
+            item_group: (t.item_group || 'All Item Groups').trim(),
+            fiscal_year: t.fiscal_year || '2026',
+            target_qty: parseFloat(t.target_qty) || 0,
+            target_amount: parseFloat(t.target_amount) || 0,
+            distribution_id: t.distribution_id || 'Evenly Distributed'
+          }))
+      : [];
 
     const newSpRecord = {
       name: spName,
@@ -12502,12 +12877,19 @@ const BASELINE_ERP_TERRITORIES = [];
     const mgrInp = document.getElementById('treeEditManagerInput');
     const mgrDisp = document.getElementById('treeEditManagerDisplay');
     const editClr = document.getElementById('treeEditManagerClear');
-    if (mgrInp) mgrInp.value = currentMgr;
+    const editOpenLink = document.getElementById('treeEditManagerOpenLink');
+    const rawLiveMgr = (node.territory_manager || '').trim();
+    const matchedLiveSp = (rawLiveMgr && typeof findLiveSalesPersonRecord === 'function')
+      ? findLiveSalesPersonRecord(rawLiveMgr)
+      : (currentMgr && typeof findLiveSalesPersonRecord === 'function' ? findLiveSalesPersonRecord(currentMgr) : null);
+    const displayEditMgr = matchedLiveSp ? (matchedLiveSp.name || matchedLiveSp.sales_person_name || currentMgr) : (rawLiveMgr || currentMgr);
+    if (mgrInp) mgrInp.value = currentMgr ? displayEditMgr : '';
     if (mgrDisp) {
-      mgrDisp.value = currentMgr;
+      mgrDisp.value = currentMgr ? displayEditMgr : '';
       mgrDisp.placeholder = 'Unassigned';
     }
     if (editClr) editClr.style.display = currentMgr ? 'block' : 'none';
+    if (editOpenLink) editOpenLink.style.display = currentMgr ? 'inline-flex' : 'none';
     const distEditInp = document.getElementById('treeEditDistrictInput');
     if (distEditInp) {
       const currentDist = String(
@@ -13252,12 +13634,19 @@ const BASELINE_ERP_TERRITORIES = [];
     const editMgrInp = document.getElementById('editManagerInput');
     const editMgrDisp = document.getElementById('editManagerDisplay');
     const editMgrClr = document.getElementById('editManagerClear');
-    if (editMgrInp) editMgrInp.value = editMgrVal;
+    const editMgrOpenLink = document.getElementById('editManagerOpenLink');
+    const rawGridLiveMgr = (treeNode && treeNode.territory_manager) ? String(treeNode.territory_manager).trim() : '';
+    const matchedGridSp = (rawGridLiveMgr && typeof findLiveSalesPersonRecord === 'function')
+      ? findLiveSalesPersonRecord(rawGridLiveMgr)
+      : (editMgrVal && typeof findLiveSalesPersonRecord === 'function' ? findLiveSalesPersonRecord(editMgrVal) : null);
+    const displayGridMgr = matchedGridSp ? (matchedGridSp.name || matchedGridSp.sales_person_name || editMgrVal) : (rawGridLiveMgr || editMgrVal);
+    if (editMgrInp) editMgrInp.value = editMgrVal ? displayGridMgr : '';
     if (editMgrDisp) {
-      editMgrDisp.value = editMgrVal;
+      editMgrDisp.value = editMgrVal ? displayGridMgr : '';
       editMgrDisp.placeholder = 'Unassigned';
     }
     if (editMgrClr) editMgrClr.style.display = editMgrVal ? 'block' : 'none';
+    if (editMgrOpenLink) editMgrOpenLink.style.display = editMgrVal ? 'inline-flex' : 'none';
 
     // Searchable Parent Territory selector (strictly locked to activeProgram)
     const descendants = getDescendantNames(code);
@@ -16232,10 +16621,11 @@ const BASELINE_ERP_TERRITORIES = [];
         <label style="font-size:12px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
           Territory Manager
         </label>
-        <div class="erp-search-container" id="treeAddManagerContainer">
+        <div class="erp-search-container erp-has-open-link" id="treeAddManagerContainer">
           <input type="hidden" id="treeAddManagerInput" value="">
           <input type="text" id="treeAddManagerDisplay" class="erp-search-input-box" placeholder="Unassigned" autocomplete="off" onfocus="openErpDropdown('treeAddManager', true)" onclick="toggleErpDropdown('treeAddManager', event)" oninput="onErpSearchInput('treeAddManager')">
-          <button type="button" class="erp-clear-btn" id="treeAddManagerClear" onclick="clearErpSelection('treeAddManager')">✕</button>
+          <button type="button" class="erp-clear-btn" id="treeAddManagerClear" onclick="clearErpSelection('treeAddManager')" title="Clear selection">✕</button>
+          <button type="button" class="erp-open-link-btn" id="treeAddManagerOpenLink" onclick="openEditSalesPersonFromField('treeAddManager', event)" title="Open Link — Edit Sales Person">&rarr;</button>
           <span class="erp-search-chevron" onclick="toggleErpDropdown('treeAddManager', event)">▼</span>
           <div class="erp-dropdown-menu" id="treeAddManagerMenu"></div>
         </div>
@@ -16334,10 +16724,11 @@ const BASELINE_ERP_TERRITORIES = [];
       </div>
       <div>
         <label style="font-size:12px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">Territory Manager</label>
-        <div class="erp-search-container" id="treeEditManagerContainer">
+        <div class="erp-search-container erp-has-open-link" id="treeEditManagerContainer">
           <input type="hidden" id="treeEditManagerInput" value="">
           <input type="text" id="treeEditManagerDisplay" class="erp-search-input-box" placeholder="Unassigned" autocomplete="off" onfocus="openErpDropdown('treeEditManager', true)" onclick="toggleErpDropdown('treeEditManager', event)" oninput="onErpSearchInput('treeEditManager')">
-          <button type="button" class="erp-clear-btn" id="treeEditManagerClear" onclick="clearErpSelection('treeEditManager')">✕</button>
+          <button type="button" class="erp-clear-btn" id="treeEditManagerClear" onclick="clearErpSelection('treeEditManager')" title="Clear selection">✕</button>
+          <button type="button" class="erp-open-link-btn" id="treeEditManagerOpenLink" onclick="openEditSalesPersonFromField('treeEditManager', event)" title="Open Link — Edit Sales Person">&rarr;</button>
           <span class="erp-search-chevron" onclick="toggleErpDropdown('treeEditManager', event)">▼</span>
           <div class="erp-dropdown-menu" id="treeEditManagerMenu"></div>
         </div>
@@ -16393,9 +16784,9 @@ const BASELINE_ERP_TERRITORIES = [];
 <!-- MODAL: New Sales Person (Image 1 & 2)                                      -->
 <!-- ========================================================================= -->
 <div class="modal-overlay" id="newSalesPersonModalOverlay" style="z-index: 10001;">
-  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:760px; width:100%; border-radius:12px; padding:24px; box-shadow:0 24px 64px rgba(0,0,0,0.75);">
+  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:640px; width:100%; border-radius:12px; padding:24px; box-shadow:0 24px 64px rgba(0,0,0,0.75);">
     
-    <!-- Header with Breadcrumb and Not Saved Badge matching Image 1 -->
+    <!-- Header with Breadcrumb and Not Saved Badge -->
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #27272A; padding-bottom:12px;">
       <div style="display:flex; align-items:center; gap:10px;">
         <span style="color:#A1A1AA; font-size:12px; font-weight:600;">Sales Person &gt;</span>
@@ -16407,11 +16798,10 @@ const BASELINE_ERP_TERRITORIES = [];
       </div>
     </div>
 
-    <!-- Section 1: Sales Person Details (Department removed for clean usability) -->
+    <!-- Section 1: Streamlined Sales Person Details (Employee, Commission Rate, and Targets removed per UAT feedback) -->
     <div style="margin-bottom:14px;">
       <h4 style="font-size:13px; font-weight:700; color:#E4E4E7; margin:0 0 12px 0;">Details</h4>
       
-      <!-- Form Grid (Balanced Two-column layout matching ERPNext) -->
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
         
         <!-- Row 1 Left: Sales Person Name -->
@@ -16422,37 +16812,7 @@ const BASELINE_ERP_TERRITORIES = [];
           <input type="text" id="newSpNameInput" placeholder="e.g. Juan Dela Cruz" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 10px; color:#FFFFFF; font-size:12.5px; outline:none; box-sizing:border-box;">
         </div>
 
-        <!-- Row 1 Right: Employee (ERPNext Searchable Select) -->
-        <div>
-          <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
-            Employee
-          </label>
-          <div class="erp-search-container" id="newSpEmployeeContainer">
-            <input type="hidden" id="newSpEmployeeInput" value="">
-            <input type="text" id="newSpEmployeeDisplay" class="erp-search-input-box" placeholder="Search active employee..." autocomplete="off" onfocus="openErpDropdown('newSpEmployee', true)" onclick="toggleErpDropdown('newSpEmployee', event)" oninput="onErpSearchInput('newSpEmployee')">
-            <button type="button" class="erp-clear-btn" id="newSpEmployeeClear" onclick="clearErpSelection('newSpEmployee')">✕</button>
-            <span class="erp-search-chevron" onclick="toggleErpDropdown('newSpEmployee', event)">▾</span>
-            <div class="erp-dropdown-menu" id="newSpEmployeeMenu"></div>
-          </div>
-          <div id="newSpEmployeeDetailsNotice" style="display:none; font-size:11px; color:#38BDF8; margin-top:5px; font-weight:600; line-height:1.4;"></div>
-        </div>
-
-        <!-- Row 2 Left: Parent Sales Person (ERPNext Searchable Select) -->
-        <div>
-          <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
-            Parent Sales Person
-          </label>
-          <div class="erp-search-container" id="newSpParentContainer">
-            <input type="hidden" id="newSpParentInput" value="">
-            <input type="text" id="newSpParentDisplay" value="" class="erp-search-input-box" placeholder="Search parent sales person..." autocomplete="off" onfocus="openErpDropdown('newSpParent', true)" onclick="toggleErpDropdown('newSpParent', event)" oninput="onErpSearchInput('newSpParent')">
-            <button type="button" class="erp-clear-btn" id="newSpParentClear" style="display:none;" onclick="clearErpSelection('newSpParent')">✕</button>
-            <span class="erp-search-chevron" onclick="toggleErpDropdown('newSpParent', event)">▾</span>
-            <div class="erp-dropdown-menu" id="newSpParentMenu"></div>
-          </div>
-          <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Select parent sales person in tree.</div>
-        </div>
-
-        <!-- Row 2 Right: District (Saved on Sales Person & shown in Tree View center) -->
+        <!-- Row 1 Right: District (Saved on Sales Person & shown in Tree View center) -->
         <div>
           <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
             District
@@ -16461,29 +16821,22 @@ const BASELINE_ERP_TERRITORIES = [];
           <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Stored on Sales Person &amp; displayed in Territory Tree View</div>
         </div>
 
-        <!-- Row 2 Hidden: User ID (Hidden per SFE UAT specification) -->
-        <div style="display:none;">
-          <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
-            User ID
-          </label>
-          <div class="erp-search-container" id="newSpUserAccountContainer">
-            <input type="hidden" id="newSpUserAccountInput" value="">
-            <input type="text" id="newSpUserAccountDisplay" class="erp-search-input-box" placeholder="Search or select User ID..." autocomplete="off" onfocus="openErpDropdown('newSpUserAccount')" oninput="onErpSearchInput('newSpUserAccount')">
-            <button type="button" class="erp-clear-btn" id="newSpUserAccountClear" onclick="clearErpSelection('newSpUserAccount')">✕</button>
-            <span class="erp-search-chevron">▾</span>
-            <div class="erp-dropdown-menu" id="newSpUserAccountMenu"></div>
-          </div>
-        </div>
-
-        <!-- Row 3 Left: Commission Rate -->
+        <!-- Row 2 Left: Parent Sales Person (Clean Dark ERPNext-style Group Selector) -->
         <div>
           <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
-            Commission Rate
+            Parent Sales Person
           </label>
-          <input type="number" step="0.01" id="newSpCommissionInput" placeholder="0.0" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 10px; color:#FFFFFF; font-size:12.5px; outline:none; box-sizing:border-box;">
+          <div class="erp-search-container erp-dark-dropdown" id="newSpParentContainer">
+            <input type="hidden" id="newSpParentInput" value="">
+            <input type="text" id="newSpParentDisplay" value="" class="erp-search-input-box" placeholder="Search parent sales person..." autocomplete="off" onfocus="openErpDropdown('newSpParent', true)" onclick="toggleErpDropdown('newSpParent', event)" oninput="onErpSearchInput('newSpParent')">
+            <button type="button" class="erp-clear-btn" id="newSpParentClear" style="display:none;" onclick="clearErpSelection('newSpParent')">✕</button>
+            <span class="erp-search-chevron" onclick="toggleErpDropdown('newSpParent', event)">▾</span>
+            <div class="erp-dropdown-menu" id="newSpParentMenu"></div>
+          </div>
+          <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Select parent sales person in tree (leave blank for top-level folder).</div>
         </div>
 
-        <!-- Row 3 Right: Checkboxes -->
+        <!-- Row 2 Right: Checkboxes -->
         <div style="display:flex; gap:20px; align-items:center; padding-top:22px;">
           <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:#E4E4E7; cursor:pointer;">
             <input type="checkbox" id="newSpIsGroup" style="width:15px; height:15px; accent-color:#0066FF; cursor:pointer;">
@@ -16494,37 +16847,21 @@ const BASELINE_ERP_TERRITORIES = [];
             <span>Enabled</span>
           </label>
         </div>
-      </div>
-    </div>
 
-    <!-- Section 2: Sales Person Targets matching ERPNext Screenshot -->
-    <div style="margin-top:20px; border-top:1px solid #27272A; padding-top:16px;">
-      <h4 style="font-size:13.5px; font-weight:700; color:#FFFFFF; margin:0 0 4px 0;">Sales Person Targets</h4>
-      <div style="font-size:11px; color:#A1A1AA; margin-bottom:12px;">Set Item Group-wise budgets on this Sales Person. You can also include seasonality by setting the Distribution.</div>
-      
-      <div style="font-size:11.5px; font-weight:700; color:#E4E4E7; margin-bottom:8px;">Targets</div>
-
-      <!-- Targets Table Container (ERPNext Child Table Parity) -->
-      <div id="spTargetsTableContainer" style="background:#18181B; border:1px solid #333741; border-radius:6px; overflow:visible;">
-        <!-- Dynamically rendered by renderSpTargetsTable() -->
-      </div>
-
-      <!-- Table Actions (Add Row matching ERPNext Screenshot) -->
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button type="button" onclick="addSpTargetRow()" class="erp-grid-add-row-btn" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:11.5px; font-weight:600; padding:5px 14px; border-radius:5px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.15s;" onmouseover="this.style.background='#3F3F46'; this.style.color='#FFFFFF'" onmouseout="this.style.background='#27272A'; this.style.color='#E4E4E7'">
-            Add Row
-          </button>
-          <button type="button" id="spTargetDeleteSelectedBtn" onclick="deleteSelectedSpTargets()" style="display:none; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.4); color:#FCA5A5; font-size:11.5px; font-weight:600; padding:5px 12px; border-radius:5px; cursor:pointer; align-items:center; gap:6px;">
-            ✕ Delete Selected
-          </button>
+        <!-- Hidden User ID container retained for backwards compatibility -->
+        <div style="display:none;">
+          <div class="erp-search-container" id="newSpUserAccountContainer">
+            <input type="hidden" id="newSpUserAccountInput" value="">
+            <input type="text" id="newSpUserAccountDisplay" class="erp-search-input-box" value="">
+            <button type="button" class="erp-clear-btn" id="newSpUserAccountClear" onclick="clearErpSelection('newSpUserAccount')">✕</button>
+            <div class="erp-dropdown-menu" id="newSpUserAccountMenu"></div>
+          </div>
         </div>
-        <div id="spTargetSummaryCount" style="font-size:11px; color:#71717A;"></div>
       </div>
     </div>
 
     <!-- Modal Footer Actions -->
-    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:22px; border-top:1px solid #27272A; padding-top:16px;">
       <button type="button" onclick="closeNewSalesPersonModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 16px; border-radius:6px; cursor:pointer;">
         Cancel
       </button>
@@ -16533,6 +16870,103 @@ const BASELINE_ERP_TERRITORIES = [];
       </button>
     </div>
 
+  </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODAL: Edit Sales Person (Open Link from Territory Manager → button)      -->
+<!-- ========================================================================= -->
+<div class="modal-overlay" id="editSalesPersonModalOverlay" style="z-index: 10002;">
+  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:560px; width:100%; border-radius:12px; padding:24px; box-shadow:0 24px 64px rgba(0,0,0,0.78);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #27272A; padding-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span style="color:#A1A1AA; font-size:12px; font-weight:600;">Sales Person &gt;</span>
+        <h3 style="font-size:16px; font-weight:800; color:#FFFFFF; margin:0;">Edit Territory Manager</h3>
+        <span id="editSpCurrentNameBadge" style="font-size:11px; font-weight:700; color:#BAE6FD; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.35); padding:2px 8px; border-radius:999px;"></span>
+      </div>
+      <button type="button" onclick="closeEditSalesPersonModal()" style="background:none; border:none; color:#A1A1AA; font-size:18px; cursor:pointer; line-height:1;">✕</button>
+    </div>
+
+    <input type="hidden" id="editSpOrigName" value="">
+
+    <div style="display:flex; flex-direction:column; gap:16px;">
+      <!-- Field 1: Rename Territory Manager / Sales Person -->
+      <div>
+        <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
+          Territory Manager / Sales Person Name <span style="color:#EF4444;">*</span>
+        </label>
+        <input type="text" id="editSpNewNameInput" placeholder="e.g. CASANDRA ENRIQUEZ (BA1-01)" style="width:100%; height:38px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; font-weight:600; outline:none; box-sizing:border-box;">
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Rename this Territory Manager — updates Sales Person &amp; linked Territories live in ERPNext.</div>
+      </div>
+
+      <!-- Field 2: Parent Sales Person (View-Only) -->
+      <div>
+        <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
+          Parent Sales Person <span style="font-size:10px; font-weight:600; color:#71717A; margin-left:4px;">(View Only)</span>
+        </label>
+        <input type="text" id="editSpParentReadonly" readonly style="width:100%; height:38px; background:#141417; border:1px solid #2D2D34; border-radius:6px; padding:0 12px; color:#D4D4D8; font-size:13px; font-weight:600; outline:none; box-sizing:border-box; cursor:not-allowed;">
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Shows the parent sales team / manager this Territory Manager belongs to.</div>
+      </div>
+
+      <!-- Field 3: District -->
+      <div>
+        <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
+          District
+        </label>
+        <input type="text" id="editSpDistrictInput" placeholder="e.g. Makati, South | West GMA" style="width:100%; height:38px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Stored on ERPNext Sales Person &amp; displayed in Territory Tree View.</div>
+      </div>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:22px; border-top:1px solid #27272A; padding-top:16px;">
+      <button type="button" onclick="closeEditSalesPersonModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 16px; border-radius:6px; cursor:pointer;">
+        Cancel
+      </button>
+      <button type="button" onclick="submitEditSalesPerson()" style="background:#FFFFFF; border:none; color:#0F172A; font-size:12.5px; font-weight:700; padding:7px 20px; border-radius:6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.3);">
+        Save Changes
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODAL: Create New Program (Syncs directly to ERPNext Program DocType)     -->
+<!-- ========================================================================= -->
+<div class="modal-overlay" id="newProgramModalOverlay" style="z-index: 10003;">
+  <div class="modal-card" style="background:#18181B; border:1px solid #27272A; color:#FFFFFF; max-width:480px; width:100%; border-radius:12px; padding:24px; box-shadow:0 24px 64px rgba(0,0,0,0.78);">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; border-bottom:1px solid #27272A; padding-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="color:#A1A1AA; font-size:12px; font-weight:600;">Program &gt;</span>
+        <h3 style="font-size:16px; font-weight:800; color:#FFFFFF; margin:0;">New Program</h3>
+      </div>
+      <button type="button" onclick="closeNewProgramModal()" style="background:none; border:none; color:#A1A1AA; font-size:18px; cursor:pointer; line-height:1;">✕</button>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:14px;">
+      <div>
+        <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
+          Program Name <span style="color:#EF4444;">*</span>
+        </label>
+        <input type="text" id="newProgramNameInput" placeholder="e.g. Sanofi Consumer Health" style="width:100%; height:38px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:13px; outline:none; box-sizing:border-box;">
+        <div style="font-size:10.5px; color:#71717A; margin-top:4px;">Creates a new live Program record in ERPNext Program DocType and enables it in the portal.</div>
+      </div>
+
+      <div>
+        <label style="font-size:11.5px; font-weight:700; color:#A1A1AA; display:block; margin-bottom:6px;">
+          Program Abbreviation <span style="font-size:10px; color:#71717A;">(Optional)</span>
+        </label>
+        <input type="text" id="newProgramAbbrInput" placeholder="e.g. SCH" style="width:100%; height:36px; background:#27272A; border:1px solid #3F3F46; border-radius:6px; padding:0 12px; color:#FFFFFF; font-size:12.5px; outline:none; box-sizing:border-box;">
+      </div>
+    </div>
+
+    <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:22px; border-top:1px solid #27272A; padding-top:16px;">
+      <button type="button" onclick="closeNewProgramModal()" style="background:#27272A; border:1px solid #3F3F46; color:#E4E4E7; font-size:12px; font-weight:600; padding:7px 16px; border-radius:6px; cursor:pointer;">
+        Cancel
+      </button>
+      <button type="button" onclick="submitNewProgram()" style="background:#FFFFFF; border:none; color:#0F172A; font-size:12.5px; font-weight:700; padding:7px 20px; border-radius:6px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.3);">
+        Save Program
+      </button>
+    </div>
   </div>
 </div>
 
