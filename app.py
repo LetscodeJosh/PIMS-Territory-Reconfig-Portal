@@ -4130,6 +4130,149 @@ def execute_tree_action(opener, action, payload):
                 return "success", f'Program "{prog_name}" created in ERPNext Program DocType on {get_server_display_name()}!'
             return "error", f'Could not create Program "{prog_name}" in ERPNext Program DocType on {get_server_display_name()}: {last_prog_err or "ERPNext rejected creation."}'
 
+        elif action == "program_edit":
+            old_prog = safe_str(payload.get("old_name") or payload.get("program_name") or payload.get("name"))
+            new_prog = safe_str(payload.get("new_name")) or old_prog
+            prog_abbr = safe_str(payload.get("program_abbreviation") or payload.get("abbreviation")) if ("program_abbreviation" in payload or "abbreviation" in payload) else None
+            if not old_prog or not new_prog:
+                return "error", "Program Name cannot be blank."
+
+            effective_prog = old_prog
+            renamed_ok = False
+            # Resolve actual ERPNext doc name in Program DocType (supports name == old_prog or program_name == old_prog)
+            erp_doc_name = old_prog
+            try:
+                live_progs = fetch_live_programs(opener)
+                for lp in (live_progs or []):
+                    if isinstance(lp, dict):
+                        if safe_str(lp.get("name")).lower() == old_prog.lower() or safe_str(lp.get("program_name")).lower() == old_prog.lower():
+                            erp_doc_name = safe_str(lp.get("name")) or old_prog
+                            break
+            except Exception:
+                pass
+
+            if new_prog != old_prog:
+                try:
+                    p_form = urllib.parse.urlencode({
+                        "doctype": "Program",
+                        "old_name": erp_doc_name,
+                        "new_name": new_prog
+                    }).encode("utf-8")
+                    p_req = urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.rename_doc",
+                        data=p_form,
+                        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                        method="POST"
+                    )
+                    p_res = call_erpnext_resiliently(opener, p_req, timeout=12)
+                    if p_res and p_res.status == 200:
+                        renamed_ok = True
+                        effective_prog = new_prog
+                except urllib.error.HTTPError as he:
+                    err_txt = _extract_erp_http_error(he)
+                    if he.code == 404 or "does not exist" in err_txt.lower() or "not found" in err_txt.lower():
+                        # If default label didn't yet exist as a Program record in ERPNext, create the renamed Program directly
+                        c_ok_fb = False
+                        for c_body in ({"program_name": new_prog, **({"program_abbreviation": prog_abbr} if prog_abbr else {})}, {"program_name": new_prog}, {"title": new_prog}):
+                            try:
+                                c_res = call_erpnext_resiliently(opener, urllib.request.Request(
+                                    f"{ERPNEXT_SERVER_URL}/api/resource/Program",
+                                    data=json.dumps(c_body).encode("utf-8"),
+                                    headers=headers_json,
+                                    method="POST"
+                                ), timeout=10)
+                                if c_res and c_res.status in [200, 201]:
+                                    c_ok_fb = True
+                                    renamed_ok = True
+                                    effective_prog = new_prog
+                                    break
+                            except Exception:
+                                pass
+                        if not c_ok_fb:
+                            return "error", f'Could not rename Program "{old_prog}" to "{new_prog}" on {get_server_display_name()}: {err_txt}'
+                    else:
+                        return "error", f'Could not rename Program "{old_prog}" to "{new_prog}" on {get_server_display_name()}: {err_txt}'
+                except Exception as ex:
+                    return "error", f'Could not rename Program "{old_prog}" to "{new_prog}" on {get_server_display_name()}: {str(ex)}'
+
+            # Sync program_name / program_abbreviation fields on ERPNext Program DocType
+            put_body = {"program_name": effective_prog}
+            if prog_abbr is not None:
+                put_body["program_abbreviation"] = prog_abbr
+            put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(effective_prog, safe='')}"
+            for pb in (put_body, {"program_name": effective_prog}):
+                try:
+                    pr = call_erpnext_resiliently(opener, urllib.request.Request(
+                        put_url,
+                        data=json.dumps(pb).encode("utf-8"),
+                        headers=headers_json,
+                        method="PUT"
+                    ), timeout=10)
+                    if pr and pr.status == 200:
+                        break
+                except Exception:
+                    pass
+
+            st.session_state["active_program"] = effective_prog
+            if renamed_ok:
+                return "success", f'Program renamed "{old_prog}" -> "{effective_prog}" in ERPNext Program DocType!'
+            return "success", f'Program "{effective_prog}" updated in ERPNext Program DocType!'
+
+        elif action == "program_delete":
+            prog_name = safe_str(payload.get("program_name") or payload.get("name"))
+            if not prog_name:
+                return "error", "Program Name is required to delete."
+
+            erp_doc_name = prog_name
+            try:
+                live_progs = fetch_live_programs(opener)
+                for lp in (live_progs or []):
+                    if isinstance(lp, dict):
+                        if safe_str(lp.get("name")).lower() == prog_name.lower() or safe_str(lp.get("program_name")).lower() == prog_name.lower():
+                            erp_doc_name = safe_str(lp.get("name")) or prog_name
+                            break
+            except Exception:
+                pass
+
+            deleted_ok = False
+            last_del_err = ""
+            try:
+                del_req = urllib.request.Request(
+                    f"{ERPNEXT_SERVER_URL}/api/resource/Program/{urllib.parse.quote(erp_doc_name, safe='')}",
+                    headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                    method="DELETE"
+                )
+                del_res = call_erpnext_resiliently(opener, del_req, timeout=12)
+                if del_res and del_res.status in [200, 202]:
+                    deleted_ok = True
+            except urllib.error.HTTPError as he:
+                last_del_err = _extract_erp_http_error(he)
+                if he.code == 404 or "does not exist" in last_del_err.lower() or "not found" in last_del_err.lower():
+                    deleted_ok = True
+            except Exception as ex:
+                last_del_err = str(ex)
+
+            if not deleted_ok:
+                try:
+                    rpc_data = urllib.parse.urlencode({"doctype": "Program", "name": erp_doc_name}).encode("utf-8")
+                    rpc_req = urllib.request.Request(
+                        f"{ERPNEXT_SERVER_URL}/api/method/frappe.client.delete",
+                        data=rpc_data,
+                        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0"},
+                        method="POST"
+                    )
+                    rpc_res = call_erpnext_resiliently(opener, rpc_req, timeout=12)
+                    if rpc_res and rpc_res.status in [200, 202]:
+                        deleted_ok = True
+                except urllib.error.HTTPError as he2:
+                    last_del_err = _extract_erp_http_error(he2) or last_del_err
+                except Exception as ex2:
+                    last_del_err = str(ex2) or last_del_err
+
+            if deleted_ok:
+                return "success", f'Program "{prog_name}" deleted from ERPNext Program DocType!'
+            return "error", f'Could not delete Program "{prog_name}" from ERPNext: {last_del_err or "ERPNext rejected deletion."}'
+
         elif action == "employee_create":
             first_name = safe_str(payload.get("first_name"))
             if not first_name:
@@ -4593,7 +4736,7 @@ if component_val and isinstance(component_val, dict):
             "tree_rename", "bulk_tree_rename", "tree_delete",
             "territory_toggle_status", "territory_deactivate",
             "bulk_decommission", "bulk_archive", "resignation_handover",
-            "tree_refresh", "sales_person_create", "sales_person_edit", "program_create", "employee_create", "doctor_transfer"
+            "tree_refresh", "sales_person_create", "sales_person_edit", "program_create", "program_edit", "program_delete", "employee_create", "doctor_transfer"
         ]:
             opener = st.session_state.get("opener")
             if not opener:
