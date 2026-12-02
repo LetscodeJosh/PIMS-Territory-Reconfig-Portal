@@ -10,6 +10,7 @@ import concurrent.futures
 import secrets
 import time
 import re
+import html
 
 # 1. Enterprise Streamlit Page Configuration
 st.set_page_config(
@@ -854,17 +855,63 @@ def verify_erpnext_credentials(usr, pwd, client_failed_attempts=0):
         }
     }, opener
 
-def _post_territory_status_comment(opener, terr_name, target_status, headers_json, reason=""):
+def _clean_rep_name_for_status_comment(raw_rep):
+    """Sanitizes a MedRep/Sales Person name for plain-text storage inside ERPNext Comment."""
+    s = safe_str(raw_rep)
+    if not s:
+        return ""
+    s = re.sub(r"\[Vacant\s*/\s*Resigned\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\[Inactive\s*/\s*Resigned\]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*[\[\(](?:RESIGNED|INACTIVE|VACANT)[^)\]]*[\]\)]", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[\[\]\r\n]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return ""
+    low = s.lower()
+    if (
+        low.startswith("unassigned")
+        or low.startswith("vacant")
+        or low in ("none", "null", "n/a", "folder (group)", "folder")
+    ):
+        return ""
+    return s
+
+
+def _fetch_current_territory_manager(opener, terr_name):
+    """Reads live Territory.territory_manager from ERPNext BEFORE deactivation clears it."""
+    clean_name = safe_str(terr_name)
+    if not opener or not clean_name:
+        return ""
+    try:
+        get_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(clean_name, safe='')}"
+        req = urllib.request.Request(get_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        res = call_erpnext_resiliently(opener, req, timeout=8)
+        if res and res.status == 200:
+            doc = json.loads(res.read().decode("utf-8")).get("data") or {}
+            return _clean_rep_name_for_status_comment(doc.get("territory_manager"))
+    except Exception as ex:
+        print(f"[Territory Current Manager Lookup Notice] {clean_name}: {ex}")
+    return ""
+
+
+def _post_territory_status_comment(opener, terr_name, target_status, headers_json, reason="", prev_rep=""):
     """
-    Persists authoritative Territory operational status (Active/Vacant/Inactive) in ERPNext Comment DocType.
-    Uses plain-text token + subject (which survive Frappe bleach HTML sanitization) with add_comment RPC fallback.
+    Persists authoritative Territory operational status (Active/Vacant/Inactive) and deactivated MedRep name
+    in ERPNext Comment DocType. Uses plain-text tokens + subject (which survive Frappe bleach HTML sanitization)
+    with add_comment RPC fallback.
     """
     clean_name = safe_str(terr_name)
     clean_status = safe_str(target_status)
     if not opener or not clean_name or clean_status not in ("Active", "Vacant", "Inactive"):
         return False
-    reason_suffix = f" — {safe_str(reason)}" if safe_str(reason) else ""
-    content = f"<p><strong>[PIMS Territory Status]</strong> Status set to <b>{clean_status}</b>{reason_suffix} [PIMS_TERR_STATUS:{clean_status}]</p>"
+    clean_prev_rep = _clean_rep_name_for_status_comment(prev_rep) if clean_status == "Inactive" else ""
+    rep_prose = f" (MedRep: <b>{html.escape(clean_prev_rep)}</b>)" if clean_prev_rep else ""
+    rep_token = f" [PIMS_TERR_REP:{html.escape(clean_prev_rep)}]" if clean_prev_rep else ""
+    reason_suffix = f" — {html.escape(safe_str(reason))}" if safe_str(reason) else ""
+    content = (
+        f"<p><strong>[PIMS Territory Status]</strong> Status set to <b>{clean_status}</b>"
+        f"{rep_prose}{reason_suffix} [PIMS_TERR_STATUS:{clean_status}]{rep_token}</p>"
+    )
     subj = f"PIMS_TERR_STATUS:{clean_status}"
     try:
         com_body = json.dumps({
@@ -910,37 +957,105 @@ def _post_territory_status_comment(opener, terr_name, target_status, headers_jso
     return False
 
 
-def _extract_territory_status_from_comment(comment_row):
-    """Extracts Active/Vacant/Inactive from subject, plain-text token, visible prose, or legacy HTML comment."""
+def _extract_territory_status_meta_from_comment(comment_row):
+    """Extracts (status, inactive_rep) from subject, plain-text tokens, visible prose, or legacy HTML comment."""
     if not isinstance(comment_row, dict):
-        return ""
+        return "", ""
+    status_val = ""
     subj = safe_str(comment_row.get("subject"))
     if subj.upper().startswith("PIMS_TERR_STATUS:"):
         cand = subj.split(":", 1)[1].strip().title()
         if cand in ("Active", "Vacant", "Inactive"):
-            return cand
-    raw_c = safe_str(comment_row.get("content"))
-    if not raw_c:
-        return ""
-    m_tok = re.search(r"\[PIMS_TERR_STATUS:(Active|Vacant|Inactive)\]", raw_c, re.IGNORECASE)
-    if m_tok:
-        return m_tok.group(1).title()
-    m_prose = re.search(r"\[PIMS Territory Status\][\s\S]*?Status set to\s*(?:<[^>]+>\s*)*(Active|Vacant|Inactive)\b", raw_c, re.IGNORECASE)
-    if m_prose:
-        return m_prose.group(1).title()
-    m_legacy = re.search(r"<!--PIMS_TERR_STATUS:(\{.*?\})-->", raw_c, re.DOTALL)
-    if m_legacy:
-        try:
-            st_val = safe_str(json.loads(m_legacy.group(1)).get("status")).title()
-            if st_val in ("Active", "Vacant", "Inactive"):
-                return st_val
-        except Exception:
-            pass
-    return ""
+            status_val = cand
+
+    raw_c = html.unescape(safe_str(comment_row.get("content")))
+    if not status_val and raw_c:
+        m_tok = re.search(r"\[PIMS_TERR_STATUS:(Active|Vacant|Inactive)\]", raw_c, re.IGNORECASE)
+        if m_tok:
+            status_val = m_tok.group(1).title()
+        else:
+            m_prose = re.search(
+                r"\[PIMS Territory Status\][\s\S]*?Status set to\s*(?:<[^>]+>\s*)*(Active|Vacant|Inactive)\b",
+                raw_c,
+                re.IGNORECASE
+            )
+            if m_prose:
+                status_val = m_prose.group(1).title()
+            else:
+                m_legacy = re.search(r"<!--PIMS_TERR_STATUS:(\{.*?\})-->", raw_c, re.DOTALL)
+                if m_legacy:
+                    try:
+                        st_val = safe_str(json.loads(m_legacy.group(1)).get("status")).title()
+                        if st_val in ("Active", "Vacant", "Inactive"):
+                            status_val = st_val
+                    except Exception:
+                        pass
+
+    rep_val = ""
+    if raw_c:
+        m_rep = re.search(r"\[PIMS_TERR_REP:([^\]]+)\]", raw_c, re.IGNORECASE)
+        if m_rep:
+            rep_val = _clean_rep_name_for_status_comment(m_rep.group(1))
+        elif status_val == "Inactive":
+            m_rep_prose = re.search(
+                r"\(MedRep:\s*(?:<[^>]+>\s*)*([^<\)]+?)(?:\s*</[^>]+>)*\s*\)",
+                raw_c,
+                re.IGNORECASE
+            )
+            if m_rep_prose:
+                rep_val = _clean_rep_name_for_status_comment(m_rep_prose.group(1))
+
+    return status_val, rep_val
+
+
+def _extract_territory_status_from_comment(comment_row):
+    """Extracts Active/Vacant/Inactive from subject, plain-text token, visible prose, or legacy HTML comment."""
+    st_val, _ = _extract_territory_status_meta_from_comment(comment_row)
+    return st_val
+
+
+def _lookup_last_cleared_managers_from_versions(opener, terr_names):
+    """
+    Backfills the deactivated MedRep name for territories tagged Inactive prior to v.1.0.4
+    by reading ERPNext's native Version audit trail for territory_manager -> '' transitions.
+    """
+    recovered = {}
+    if not opener or not terr_names:
+        return recovered
+    try:
+        v_fields = urllib.parse.quote(json.dumps(["docname", "data", "creation"]))
+        v_filters = urllib.parse.quote(json.dumps([
+            ["Version", "ref_doctype", "=", "Territory"],
+            ["Version", "docname", "in", list(terr_names)[:100]]
+        ]))
+        v_url = f"{ERPNEXT_SERVER_URL}/api/resource/Version?fields={v_fields}&filters={v_filters}&order_by=creation%20desc&limit_page_length=250"
+        v_req = urllib.request.Request(v_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
+        v_res = call_erpnext_resiliently(opener, v_req, timeout=8)
+        v_rows = json.loads(v_res.read().decode("utf-8")).get("data", [])
+        if isinstance(v_rows, list):
+            for v in v_rows:
+                docname = safe_str(v.get("docname"))
+                if not docname or docname in recovered:
+                    continue
+                raw_data = v.get("data")
+                try:
+                    parsed = json.loads(raw_data) if isinstance(raw_data, str) else (raw_data if isinstance(raw_data, dict) else {})
+                except Exception:
+                    continue
+                for ch in (parsed.get("changed") or []):
+                    if isinstance(ch, (list, tuple)) and len(ch) >= 3 and safe_str(ch[0]) == "territory_manager":
+                        old_mgr = _clean_rep_name_for_status_comment(ch[1])
+                        new_mgr = _clean_rep_name_for_status_comment(ch[2])
+                        if old_mgr and not new_mgr:
+                            recovered[docname] = old_mgr
+                            break
+    except Exception as ex:
+        print(f"[Territory Version Rep Backfill Notice] {ex}")
+    return recovered
 
 
 def _hydrate_territory_status_from_comments(opener, territories):
-    """Hydrates live Inactive/Vacant/Active status from ERPNext Territory DocType + Comment DocType (zero local JSON)."""
+    """Hydrates live Inactive/Vacant/Active status & deactivated MedRep from ERPNext Territory + Comment DocTypes (zero local JSON)."""
     if not isinstance(territories, list) or not territories or not opener:
         return territories
     comment_status_map = {}
@@ -949,21 +1064,27 @@ def _hydrate_territory_status_from_comments(opener, territories):
         c_filters = urllib.parse.quote(json.dumps([
             ["Comment", "reference_doctype", "=", "Territory"]
         ]))
-        c_url = f"{ERPNEXT_SERVER_URL}/api/resource/Comment?fields={c_fields}&filters={c_filters}&order_by=creation%20asc&limit_page_length=2500"
+        # Fetch newest 2500 comments first so recent transitions are never truncated, then replay oldest -> newest
+        c_url = f"{ERPNEXT_SERVER_URL}/api/resource/Comment?fields={c_fields}&filters={c_filters}&order_by=creation%20desc&limit_page_length=2500"
         c_req = urllib.request.Request(c_url, headers={"Accept": "application/json", "User-Agent": "Mozilla/5.0"})
         c_res = call_erpnext_resiliently(opener, c_req, timeout=10)
         c_rows = json.loads(c_res.read().decode("utf-8")).get("data", [])
         if isinstance(c_rows, list):
-            for c in c_rows:
+            for c in reversed(c_rows):
                 ref = safe_str(c.get("reference_name"))
                 if not ref:
                     continue
-                st_val = _extract_territory_status_from_comment(c)
+                st_val, rep_val = _extract_territory_status_meta_from_comment(c)
                 if st_val:
-                    comment_status_map[ref] = st_val
+                    prev_st, prev_rep_seen = comment_status_map.get(ref, ("", ""))
+                    if st_val == "Inactive":
+                        comment_status_map[ref] = (st_val, rep_val or (prev_rep_seen if prev_st == "Inactive" else ""))
+                    else:
+                        comment_status_map[ref] = (st_val, "")
     except Exception as ex:
         print(f"[Territory Status Hydrate Notice] {ex}")
 
+    missing_inactive_rep_names = []
     for t in territories:
         if not isinstance(t, dict):
             continue
@@ -972,19 +1093,37 @@ def _hydrate_territory_status_from_comments(opener, territories):
             continue
         mgr = safe_str(t.get("territory_manager"))
         explicit_cf = safe_str(t.get("custom_operational_status"))
-        comment_st = comment_status_map.get(t_name, "")
+        comment_st, comment_rep = comment_status_map.get(t_name, ("", ""))
         if mgr:
             t["operational_status"] = "Active"
             t["status"] = "Active"
-        elif explicit_cf in ("Inactive", "Vacant"):
-            t["operational_status"] = explicit_cf
-            t["status"] = explicit_cf
-        elif comment_st == "Inactive":
+            t["inactive_rep"] = ""
+            t["previous_rep"] = ""
+        elif explicit_cf == "Inactive" or comment_st == "Inactive":
             t["operational_status"] = "Inactive"
             t["status"] = "Inactive"
-        elif comment_st == "Vacant":
+            if comment_rep:
+                t["inactive_rep"] = comment_rep
+                t["previous_rep"] = comment_rep
+            else:
+                missing_inactive_rep_names.append(t_name)
+        elif explicit_cf == "Vacant" or comment_st == "Vacant":
             t["operational_status"] = "Vacant"
             t["status"] = "Vacant"
+            t["inactive_rep"] = ""
+            t["previous_rep"] = ""
+
+    if missing_inactive_rep_names:
+        recovered_reps = _lookup_last_cleared_managers_from_versions(opener, missing_inactive_rep_names)
+        if recovered_reps:
+            for t in territories:
+                if not isinstance(t, dict) or t.get("operational_status") != "Inactive" or t.get("inactive_rep"):
+                    continue
+                t_name = safe_str(t.get("name") or t.get("territory_name"))
+                rec_rep = recovered_reps.get(t_name, "")
+                if rec_rep:
+                    t["inactive_rep"] = rec_rep
+                    t["previous_rep"] = rec_rep
     return territories
 
 
@@ -3690,6 +3829,11 @@ def execute_tree_action(opener, action, payload):
 
             shared_mgr = "" if (is_unassigned_mgr or eff_status in ("Vacant", "Inactive")) else (resolved_mgr or new_mgr)
 
+            if eff_status == "Inactive":
+                prior_mgr_for_inactive = _clean_rep_name_for_status_comment(new_mgr) or _fetch_current_territory_manager(opener, orig_name)
+            else:
+                prior_mgr_for_inactive = ""
+
             body = {}
             if new_parent:
                 body["parent_territory"] = new_parent
@@ -3775,7 +3919,7 @@ def execute_tree_action(opener, action, payload):
                 msg_out = ("error", f'Could not update Territory "{orig_name}" on {get_server_display_name()}: {str(ex)}')
 
             if synced_ok and eff_status in ("Active", "Vacant", "Inactive"):
-                _post_territory_status_comment(opener, orig_name, eff_status, headers_json)
+                _post_territory_status_comment(opener, orig_name, eff_status, headers_json, prev_rep=prior_mgr_for_inactive)
 
             record_shared_territory_edit(
                 orig_name,
@@ -4094,6 +4238,13 @@ def execute_tree_action(opener, action, payload):
             if not t_name:
                 return "error", "Territory name is required."
             resolved_mgr = _resolve_sales_person_for_manager(opener, new_mgr, headers_json) if (new_status == "Active" and new_mgr) else None
+            # Preserve deactivated MedRep name BEFORE clearing territory_manager on ERPNext (keeps HCP App 1:1 sync intact)
+            captured_inactive_rep = ""
+            if new_status == "Inactive":
+                captured_inactive_rep = (
+                    _clean_rep_name_for_status_comment(payload.get("previous_rep") or payload.get("inactive_rep") or payload.get("deactivated_rep") or new_mgr)
+                    or _fetch_current_territory_manager(opener, t_name)
+                )
             if new_status in ("Vacant", "Inactive"):
                 erp_mgr = ""
                 erp_uid = ""
@@ -4127,7 +4278,14 @@ def execute_tree_action(opener, action, payload):
                     except Exception as ex:
                         last_status_err = str(ex) or last_status_err
                 if updated_ok:
-                    _post_territory_status_comment(opener, t_name, new_status, headers_json)
+                    _post_territory_status_comment(
+                        opener,
+                        t_name,
+                        new_status,
+                        headers_json,
+                        reason=safe_str(payload.get("reason")),
+                        prev_rep=captured_inactive_rep
+                    )
                     return "success", f'Territory "{t_name}" status set to {new_status} on {get_server_display_name()}!'
                 return "error", f'Could not update Territory "{t_name}" status on {get_server_display_name()}: {last_status_err or "ERPNext rejected status update."}'
             return "error", f'Please assign an active Territory Manager (MedRep) to set "{t_name}" to Active.'
@@ -4137,16 +4295,22 @@ def execute_tree_action(opener, action, payload):
             updated_count = 0
             errors = []
             for item in items:
+                item_prev_rep = ""
                 if isinstance(item, str):
                     t_name = safe_str(item)
                 elif isinstance(item, dict):
                     t_name = safe_str(item.get("territory") or item.get("name") or item.get("code") or item.get("activeCode"))
+                    item_prev_rep = _clean_rep_name_for_status_comment(
+                        item.get("previous_rep") or item.get("inactive_rep") or item.get("territory_manager") or item.get("rep")
+                    )
                 else:
                     continue
                 if not t_name:
                     continue
+                if not item_prev_rep:
+                    item_prev_rep = _fetch_current_territory_manager(opener, t_name)
                 put_url = f"{ERPNEXT_SERVER_URL}/api/resource/Territory/{urllib.parse.quote(t_name, safe='')}"
-                # Clear BOTH territory_manager and custom_user_id and persist Inactive status in ERPNext
+                # Clear BOTH territory_manager and custom_user_id and persist Inactive status + MedRep in ERPNext Comment
                 arch_ok = False
                 for arch_body in (
                     {"territory_manager": "", "custom_user_id": ""},
@@ -4165,7 +4329,14 @@ def execute_tree_action(opener, action, payload):
                     except Exception as ex_a:
                         last_a_err = str(ex_a)
                 if arch_ok:
-                    _post_territory_status_comment(opener, t_name, "Inactive", headers_json, reason=safe_str(payload.get("reason")))
+                    _post_territory_status_comment(
+                        opener,
+                        t_name,
+                        "Inactive",
+                        headers_json,
+                        reason=safe_str(payload.get("reason") or (item.get("reason") if isinstance(item, dict) else "")),
+                        prev_rep=item_prev_rep
+                    )
                     updated_count += 1
                 else:
                     errors.append(f"{t_name}: {locals().get('last_a_err', 'Update rejected')}")
