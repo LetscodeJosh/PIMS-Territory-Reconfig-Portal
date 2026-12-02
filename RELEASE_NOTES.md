@@ -1,3 +1,14 @@
+## [v.1.0.4 - Inactive MedRep Name Fix, Updated HCP Nexus Branding & Interactive Sidebar Arrow Toggle] - 2026-12-02
+
+### `v.1.0.4` Changes
+- Fixed `Inactive` territories showing `Unassigned Rep` instead of the actual deactivated MedRep's name (preserved across page reloads in ERPNext while still clearing live assignment for the HCP App)
+- Updated the top-left header logo on both the Login Page and Homepage and simplified the header title to **SFE Admin Portal** (removed redundant "HCP Nexus" text)
+- Updated the Login Page icon to the dark-navy rounded **HN+** app emblem
+- Replaced the top-header hamburger/`X` menu button with an interactive collapse arrow beside **Portal Navigation** and a sleek floating pop-up arrow button when collapsed
+- Updated portal version badge and release registry to `v.1.0.4`
+
+---
+
 ## [v.1.0.3 - HCP Nexus SFE Admin Portal Rebrand & Seamless Reload Session Persistence] - 2026-12-02
 
 ### `v.1.0.3` Changes
