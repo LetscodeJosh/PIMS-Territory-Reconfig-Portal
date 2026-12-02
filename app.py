@@ -13,8 +13,8 @@ import re
 
 # 1. Enterprise Streamlit Page Configuration
 st.set_page_config(
-    page_title="PIMS • Territory Reconfiguration Portal",
-    page_icon="🗺️",
+    page_title="HCP Nexus • SFE Admin Portal",
+    page_icon="🏥",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
@@ -5008,11 +5008,20 @@ def execute_tree_action(opener, action, payload):
         return "error", f"Network error: {str(e)}"
 
 
-# Persistent Cross-Refresh Session Cache
-if "ACTIVE_SESSIONS" not in globals():
-    ACTIVE_SESSIONS = {}
+# Persistent Cross-Refresh Server Session Store (survives Streamlit reruns & browser F5 reloads securely)
+@st.cache_resource
+def _get_active_sessions_store():
+    return {}
+
+ACTIVE_SESSIONS = _get_active_sessions_store()
 
 SESSION_MAX_AGE_SECONDS = 7 * 86400  # 7 days
+
+_SESSION_LIVE_KEYS = (
+    "live_territories", "live_sales_persons", "live_employees", "live_users",
+    "live_institutions", "live_hcp_accounts", "live_item_groups", "live_fiscal_years",
+    "live_distributions", "live_departments", "live_designations", "live_programs"
+)
 
 def get_query_param(key):
     try:
@@ -5240,17 +5249,31 @@ if component_val and isinstance(component_val, dict):
                 pwd,
                 client_failed_attempts=component_val.get("failed_attempts", 0)
             )
-            st.session_state["auth_response"] = res
-            st.session_state["pending_auth_delivery"] = True
             if res.get("authorized") and opener:
                 st.session_state["opener"] = opener
                 _get_shared_opener_store()["opener"] = opener
                 _sync_live_masterlists(opener)
+                purge_expired_sessions()
                 token = secrets.token_urlsafe(32)
+                res_with_token = dict(res)
+                res_with_token["session_token"] = token
+                st.session_state["auth_response"] = res_with_token
+                st.session_state["pending_auth_delivery"] = True
                 st.session_state["session_token"] = token
+                sess_record = {
+                    "auth_response": dict(res_with_token),
+                    "opener": opener,
+                    "last_active": time.time(),
+                    "active_program": st.session_state.get("active_program", "Abbott Diabetes Care"),
+                }
+                for _lk in _SESSION_LIVE_KEYS:
+                    sess_record[_lk] = st.session_state.get(_lk)
+                ACTIVE_SESSIONS[token] = sess_record
                 clear_query_param("sfe_session")
             else:
                 # Failed login: strictly wipe lingering session credentials and tokens
+                st.session_state["auth_response"] = res
+                st.session_state["pending_auth_delivery"] = True
                 st.session_state["opener"] = None
                 _get_shared_opener_store()["opener"] = None
                 st.session_state["session_token"] = None
@@ -5263,6 +5286,41 @@ if component_val and isinstance(component_val, dict):
             del pwd
             del usr
             st.rerun()
+        elif action == "restore_session":
+            purge_expired_sessions()
+            req_token = safe_str(component_val.get("session_token"))
+            sess = ACTIVE_SESSIONS.get(req_token) if req_token else None
+            if sess and isinstance(sess.get("auth_response"), dict) and sess["auth_response"].get("authorized"):
+                restored_auth = dict(sess["auth_response"])
+                restored_auth["session_token"] = req_token
+                restored_auth["restored"] = True
+                st.session_state["auth_response"] = restored_auth
+                st.session_state["pending_auth_delivery"] = True
+                st.session_state["session_token"] = req_token
+                st.session_state["active_program"] = sess.get("active_program", "Abbott Diabetes Care")
+                restored_opener = sess.get("opener") or get_authenticated_opener()
+                st.session_state["opener"] = restored_opener
+                if restored_opener:
+                    _get_shared_opener_store()["opener"] = restored_opener
+                for _lk in _SESSION_LIVE_KEYS:
+                    if sess.get(_lk) is not None:
+                        st.session_state[_lk] = sess.get(_lk)
+                if restored_opener:
+                    _sync_live_masterlists(restored_opener, core_only=True)
+                    for _lk in _SESSION_LIVE_KEYS:
+                        sess[_lk] = st.session_state.get(_lk)
+                sess["last_active"] = time.time()
+            else:
+                st.session_state["auth_response"] = {
+                    "success": False,
+                    "authorized": False,
+                    "session_expired": True,
+                    "timestamp": ts
+                }
+                st.session_state["pending_auth_delivery"] = True
+                st.session_state["session_token"] = None
+                st.session_state["opener"] = None
+            st.rerun()
         elif action == "reset_password":
             target_user = component_val.get("user") or component_val.get("usr")
             reset_res = request_erpnext_password_reset(target_user)
@@ -5274,7 +5332,7 @@ if component_val and isinstance(component_val, dict):
             st.session_state["pending_reset_delivery"] = True
             st.rerun()
         elif action == "logout":
-            token = st.session_state.get("session_token") or get_query_param("sfe_session")
+            token = st.session_state.get("session_token") or safe_str(component_val.get("session_token")) or get_query_param("sfe_session")
             if token and token in ACTIVE_SESSIONS:
                 ACTIVE_SESSIONS.pop(token, None)
             clear_query_param("sfe_session")
@@ -5284,18 +5342,8 @@ if component_val and isinstance(component_val, dict):
             st.session_state["pending_reset_delivery"] = False
             st.session_state["opener"] = None
             _get_shared_opener_store()["opener"] = None
-            st.session_state["live_territories"] = None
-            st.session_state["live_sales_persons"] = None
-            st.session_state["live_employees"] = None
-            st.session_state["live_users"] = None
-            st.session_state["live_institutions"] = None
-            st.session_state["live_hcp_accounts"] = None
-            st.session_state["live_item_groups"] = None
-            st.session_state["live_fiscal_years"] = None
-            st.session_state["live_distributions"] = None
-            st.session_state["live_departments"] = None
-            st.session_state["live_designations"] = None
-            st.session_state["live_programs"] = None
+            for _lk in _SESSION_LIVE_KEYS:
+                st.session_state[_lk] = None
             st.session_state["tree_sync_event"] = None
             st.session_state["session_token"] = None
             st.rerun()
@@ -5358,10 +5406,9 @@ if component_val and isinstance(component_val, dict):
 
                 token = st.session_state.get("session_token")
                 if token and token in ACTIVE_SESSIONS:
-                    ACTIVE_SESSIONS[token]["live_territories"] = st.session_state["live_territories"]
-                    ACTIVE_SESSIONS[token]["live_sales_persons"] = st.session_state["live_sales_persons"]
-                    ACTIVE_SESSIONS[token]["live_employees"] = st.session_state["live_employees"]
-                    ACTIVE_SESSIONS[token]["live_users"] = st.session_state["live_users"]
+                    for _lk in _SESSION_LIVE_KEYS:
+                        ACTIVE_SESSIONS[token][_lk] = st.session_state.get(_lk)
+                    ACTIVE_SESSIONS[token]["active_program"] = st.session_state.get("active_program", "Abbott Diabetes Care")
                     ACTIVE_SESSIONS[token]["last_active"] = time.time()
             if not (action == "tree_refresh" and component_val.get("silent")):
                 st.session_state["tree_sync_event"] = {

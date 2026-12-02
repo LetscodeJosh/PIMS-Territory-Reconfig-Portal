@@ -1,3 +1,13 @@
+## [v.1.0.3 - HCP Nexus SFE Admin Portal Rebrand & Seamless Reload Session Persistence] - 2026-12-02
+
+### `v.1.0.3` Changes
+- Rebranded the web app to **HCP Nexus • SFE Admin Portal** with the new HCP Nexus banner logo in the top-left header
+- Updated the Login Page with the new HCP Nexus icon and clean **HCP Nexus SFE Admin Portal** title (removed subheader)
+- Fixed browser reload logging users out and flashing the Login Page (stays logged in via server-validated session token with a clean white loading screen during reload)
+- Updated portal version badge and release registry to `v.1.0.3`
+
+---
+
 ## [v.1.0.2 - UAT UI Enhancements, Inactive Persistence, Live Program Creator & Sales Person Edit Modal] - 2026-12-01
 
 ### Key Enhancements & Fixes Applied
