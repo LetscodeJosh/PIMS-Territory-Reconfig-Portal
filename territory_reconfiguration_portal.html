@@ -130,7 +130,7 @@
       {
         selector: '#sfeInstNavCards',
         title: 'Governance Queue Cards',
-        desc: 'Click any status card (MedRep Submission, Institution Directory, Pending DSM Approval, Rejected, Certified) to filter the list.'
+        desc: 'Click any status card (All, Pending Approval, Pending DSM Approval, Approved, Rejected) to filter the list.'
       },
       {
         selector: '#sfeInstSearchInput',
@@ -3222,20 +3222,18 @@
     color: #38BDF8 !important;
     background: rgba(56, 189, 248, 0.12) !important;
   }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="MedRep Submission"],
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending Approval"] {
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="All"] {
     background: #1E293B !important;
     border-color: #3B82F6 !important;
   }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="MedRep Submission"] div,
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending Approval"] div {
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="All"] div {
     color: #60A5FA !important;
   }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Draft"] {
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending Approval"] {
     background: #1E293B !important;
     border-color: #F59E0B !important;
   }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Draft"] div {
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending Approval"] div {
     color: #FBBF24 !important;
   }
   body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending DSM Approval"] {
@@ -3245,19 +3243,19 @@
   body[data-theme="dark"] .sfe-inst-nav-card[data-status="Pending DSM Approval"] div {
     color: #C084FC !important;
   }
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Approved"] {
+    background: #1E293B !important;
+    border-color: #10B981 !important;
+  }
+  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Approved"] div {
+    color: #34D399 !important;
+  }
   body[data-theme="dark"] .sfe-inst-nav-card[data-status="Rejected"] {
     background: #1E293B !important;
     border-color: #EF4444 !important;
   }
   body[data-theme="dark"] .sfe-inst-nav-card[data-status="Rejected"] div {
     color: #F87171 !important;
-  }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Certified"] {
-    background: #1E293B !important;
-    border-color: #10B981 !important;
-  }
-  body[data-theme="dark"] .sfe-inst-nav-card[data-status="Certified"] div {
-    color: #34D399 !important;
   }
   body[data-theme="dark"] .sfe-inst-nav-card.active {
     box-shadow: 0 0 0 2px #38BDF8 !important;
@@ -4499,41 +4497,36 @@
           </div>
         </div>
 
-        <!-- 5 Navigation Windows (KPI Cards) - MedRep Submission placed first; Approved Masterlist merged into Institution Directory (Draft) -->
-        <div id="sfeInstNavCards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:12px; margin-bottom:16px;">
-          <!-- 1. MedRep Submission: proposals from HCP App & SFE awaiting review -->
-          <div class="sfe-inst-nav-card" data-status="MedRep Submission" onclick="setSfeInstStatusFilter('MedRep Submission')" style="cursor:pointer; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:10px; padding:12px 14px;">
-            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#1D4ED8; letter-spacing:0.4px;">MedRep Submission</div>
-            <div id="kpiInstMedRepSubmission" style="font-size:24px; font-weight:900; color:#1E40AF; margin-top:4px;">0</div>
-            <div style="font-size:11px; color:#1D4ED8; margin-top:2px;">Proposals from HCP App &amp; SFE</div>
+        <!-- 5 Status Cards (Matched 1:1 with Mobile App Institution Submission UI/UX) -->
+        <div id="sfeInstNavCards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:12px; margin-bottom:16px;">
+          <!-- 1. ALL -->
+          <div class="sfe-inst-nav-card active" data-status="All" onclick="setSfeInstStatusFilter('All')" style="cursor:pointer; background:#F4F8FF; border:1.5px solid #BFDBFE; border-radius:12px; padding:12px 16px;">
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#2563EB; letter-spacing:0.45px;">ALL</div>
+            <div id="kpiInstAll" style="font-size:24px; font-weight:900; color:#1E3A8A; line-height:1.2; margin-top:4px;">0</div>
           </div>
 
-          <!-- 2. Institution Directory: active approved facilities in ERPNext (status: Draft) -->
-          <div class="sfe-inst-nav-card active" data-status="Draft" onclick="setSfeInstStatusFilter('Draft')" style="cursor:pointer; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:12px 14px;">
-            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#B45309; letter-spacing:0.4px;">Institution Directory</div>
-            <div id="kpiInstPendingSfe" style="font-size:24px; font-weight:900; color:#92400E; margin-top:4px;">0</div>
-            <div style="font-size:11px; color:#B45309; margin-top:2px;">Available in ERPNext Institution DocType</div>
+          <!-- 2. PENDING APPROVAL -->
+          <div class="sfe-inst-nav-card" data-status="Pending Approval" onclick="setSfeInstStatusFilter('Pending Approval')" style="cursor:pointer; background:#FFFBEB; border:1.5px solid #FDE68A; border-radius:12px; padding:12px 16px;">
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#B45309; letter-spacing:0.45px;">PENDING APPROVAL</div>
+            <div id="kpiInstPendingApproval" style="font-size:24px; font-weight:900; color:#92400E; line-height:1.2; margin-top:4px;">0</div>
           </div>
 
-          <!-- 3. Pending DSM Approval: regional governance queue -->
-          <div class="sfe-inst-nav-card" data-status="Pending DSM Approval" onclick="setSfeInstStatusFilter('Pending DSM Approval')" style="cursor:pointer; background:#F5F3FF; border:1px solid #DDD6FE; border-radius:10px; padding:12px 14px;">
-            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#6D28D9; letter-spacing:0.4px;">Pending DSM Approval</div>
-            <div id="kpiInstPendingDsm" style="font-size:24px; font-weight:900; color:#5B21B6; margin-top:4px;">0</div>
-            <div style="font-size:11px; color:#6D28D9; margin-top:2px;">Government / high-impact facilities</div>
+          <!-- 3. PENDING DSM APPROVAL -->
+          <div class="sfe-inst-nav-card" data-status="Pending DSM Approval" onclick="setSfeInstStatusFilter('Pending DSM Approval')" style="cursor:pointer; background:#F5F3FF; border:1.5px solid #DDD6FE; border-radius:12px; padding:12px 16px;">
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#7C3AED; letter-spacing:0.45px;">PENDING DSM APPROVAL</div>
+            <div id="kpiInstPendingDsm" style="font-size:24px; font-weight:900; color:#5B21B6; line-height:1.2; margin-top:4px;">0</div>
           </div>
 
-          <!-- 4. Rejected Proposals: returned to MedRep with reason -->
-          <div class="sfe-inst-nav-card" data-status="Rejected" onclick="setSfeInstStatusFilter('Rejected')" style="cursor:pointer; background:#FEF2F2; border:1px solid #FECACA; border-radius:10px; padding:12px 14px;">
-            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#B91C1C; letter-spacing:0.4px;">Rejected Proposals</div>
-            <div id="kpiInstRejected" style="font-size:24px; font-weight:900; color:#991B1B; margin-top:4px;">0</div>
-            <div style="font-size:11px; color:#B91C1C; margin-top:2px;">Returned to MedRep with reason</div>
+          <!-- 4. APPROVED -->
+          <div class="sfe-inst-nav-card" data-status="Approved" onclick="setSfeInstStatusFilter('Approved')" style="cursor:pointer; background:#ECFDF5; border:1.5px solid #BBF7D0; border-radius:12px; padding:12px 16px;">
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#15803D; letter-spacing:0.45px;">APPROVED</div>
+            <div id="kpiInstApproved" style="font-size:24px; font-weight:900; color:#166534; line-height:1.2; margin-top:4px;">0</div>
           </div>
 
-          <!-- 5. MedRep Certified: verified field accuracy attestation -->
-          <div class="sfe-inst-nav-card" data-status="Certified" onclick="setSfeInstStatusFilter('Certified')" style="cursor:pointer; background:#F8FAFC; border:1px solid #CBD5E1; border-radius:10px; padding:12px 14px;">
-            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#334155; letter-spacing:0.4px;">MedRep Certified</div>
-            <div id="kpiInstCertified" style="font-size:24px; font-weight:900; color:#0F172A; margin-top:4px;">0</div>
-            <div style="font-size:11px; color:#475569; margin-top:2px;">Verified field accuracy attestation</div>
+          <!-- 5. REJECTED -->
+          <div class="sfe-inst-nav-card" data-status="Rejected" onclick="setSfeInstStatusFilter('Rejected')" style="cursor:pointer; background:#FEF2F2; border:1.5px solid #FECACA; border-radius:12px; padding:12px 16px;">
+            <div style="font-size:11px; font-weight:800; text-transform:uppercase; color:#B91C1C; letter-spacing:0.45px;">REJECTED</div>
+            <div id="kpiInstRejected" style="font-size:24px; font-weight:900; color:#991B1B; line-height:1.2; margin-top:4px;">0</div>
           </div>
         </div>
 
@@ -18286,25 +18279,34 @@ const BASELINE_ERP_TERRITORIES = [];
   .sfe-inst-nav-card:hover {
     transform: translateY(-1px);
   }
-  /* 1. Institution Directory (Amber) */
-  .sfe-inst-nav-card[data-status="Draft"]:hover {
-    border-color: #F59E0B !important;
-    box-shadow: 0 0 0 1.5px #F59E0B, 0 4px 12px rgba(245, 158, 11, 0.16);
-  }
-  .sfe-inst-nav-card[data-status="Draft"].active {
-    border-color: #D97706 !important;
-    box-shadow: 0 0 0 2px #D97706, 0 4px 14px rgba(217, 119, 6, 0.22);
-  }
-  /* 2. Pending DSM Approval (Blue) */
-  .sfe-inst-nav-card[data-status="Pending DSM Approval"]:hover {
+  /* 1. ALL (Blue) */
+  .sfe-inst-nav-card[data-status="All"]:hover {
     border-color: #3B82F6 !important;
     box-shadow: 0 0 0 1.5px #3B82F6, 0 4px 12px rgba(59, 130, 246, 0.16);
   }
-  .sfe-inst-nav-card[data-status="Pending DSM Approval"].active {
+  .sfe-inst-nav-card[data-status="All"].active {
     border-color: #2563EB !important;
     box-shadow: 0 0 0 2px #2563EB, 0 4px 14px rgba(37, 99, 235, 0.22);
   }
-  /* 3. Approved Masterlist (Green) */
+  /* 2. PENDING APPROVAL (Amber) */
+  .sfe-inst-nav-card[data-status="Pending Approval"]:hover {
+    border-color: #F59E0B !important;
+    box-shadow: 0 0 0 1.5px #F59E0B, 0 4px 12px rgba(245, 158, 11, 0.16);
+  }
+  .sfe-inst-nav-card[data-status="Pending Approval"].active {
+    border-color: #D97706 !important;
+    box-shadow: 0 0 0 2px #D97706, 0 4px 14px rgba(217, 119, 6, 0.22);
+  }
+  /* 3. PENDING DSM APPROVAL (Purple) */
+  .sfe-inst-nav-card[data-status="Pending DSM Approval"]:hover {
+    border-color: #8B5CF6 !important;
+    box-shadow: 0 0 0 1.5px #8B5CF6, 0 4px 12px rgba(139, 92, 246, 0.16);
+  }
+  .sfe-inst-nav-card[data-status="Pending DSM Approval"].active {
+    border-color: #7C3AED !important;
+    box-shadow: 0 0 0 2px #7C3AED, 0 4px 14px rgba(124, 58, 237, 0.22);
+  }
+  /* 4. APPROVED (Green) */
   .sfe-inst-nav-card[data-status="Approved"]:hover {
     border-color: #22C55E !important;
     box-shadow: 0 0 0 1.5px #22C55E, 0 4px 12px rgba(34, 197, 94, 0.16);
@@ -18313,7 +18315,7 @@ const BASELINE_ERP_TERRITORIES = [];
     border-color: #16A34A !important;
     box-shadow: 0 0 0 2px #16A34A, 0 4px 14px rgba(22, 163, 74, 0.22);
   }
-  /* 4. Rejected Proposals (Red) */
+  /* 5. REJECTED (Red) */
   .sfe-inst-nav-card[data-status="Rejected"]:hover {
     border-color: #EF4444 !important;
     box-shadow: 0 0 0 1.5px #EF4444, 0 4px 12px rgba(239, 68, 68, 0.16);
@@ -18321,15 +18323,6 @@ const BASELINE_ERP_TERRITORIES = [];
   .sfe-inst-nav-card[data-status="Rejected"].active {
     border-color: #DC2626 !important;
     box-shadow: 0 0 0 2px #DC2626, 0 4px 14px rgba(220, 38, 38, 0.22);
-  }
-  /* 5. MedRep Certified (Slate) */
-  .sfe-inst-nav-card[data-status="Certified"]:hover {
-    border-color: #64748B !important;
-    box-shadow: 0 0 0 1.5px #64748B, 0 4px 12px rgba(100, 116, 139, 0.16);
-  }
-  .sfe-inst-nav-card[data-status="Certified"].active {
-    border-color: #334155 !important;
-    box-shadow: 0 0 0 2px #334155, 0 4px 14px rgba(51, 65, 85, 0.22);
   }
   .sfe-inst-pill {
     display: inline-flex;
@@ -18923,7 +18916,7 @@ const BASELINE_ERP_TERRITORIES = [];
 
   let sfeInstitutionsMasterlist = [];
   let sfeInstLocalOverrides = {};
-  let sfeInstStatusFilter = 'Draft';
+  let sfeInstStatusFilter = 'All';
   let sfeInstCurrentPage = 1;
   let sfeInstPageSize = 15;
   let sfeInstAutoPollTimer = null;
@@ -19200,13 +19193,14 @@ const BASELINE_ERP_TERRITORIES = [];
   }
 
   function updateSfeInstitutionBadgesAndKpis() {
-    let medrepSubmission = 0;
-    let directoryDraft = 0;
+    let allCount = 0;
+    let pendingApproval = 0;
     let pendingDsm = 0;
+    let approved = 0;
     let rejected = 0;
-    let certified = 0;
 
     for (const inst of sfeInstitutionsMasterlist) {
+      allCount++;
       const st = inst.workflow_state;
       const isProp = Boolean(inst.is_proposal || inst.is_medrep_submission || st === 'Pending Approval' || st === 'Pending Review');
 
@@ -19215,16 +19209,14 @@ const BASELINE_ERP_TERRITORIES = [];
       } else if (st === 'Pending DSM Approval') {
         pendingDsm++;
       } else if (isProp || st === 'Pending Approval') {
-        medrepSubmission++;
+        pendingApproval++;
       } else {
-        // Active masterlist in ERPNext Institution DocType (Draft)
-        directoryDraft++;
+        // Active approved / ERPNext Institution directory records
+        approved++;
       }
-
-      if (inst.is_certified) certified++;
     }
 
-    const totalPending = medrepSubmission + pendingDsm;
+    const totalPending = pendingApproval + pendingDsm;
     const sidebarBadge = document.getElementById('instApprovalBadge');
     if (sidebarBadge) {
       sidebarBadge.textContent = `${totalPending} Pending`;
@@ -19243,19 +19235,25 @@ const BASELINE_ERP_TERRITORIES = [];
       const el = document.getElementById(id);
       if (el) el.textContent = Number(val).toLocaleString();
     };
-    setElText('kpiInstMedRepSubmission', medrepSubmission);
-    setElText('kpiInstPendingSfe', directoryDraft);
+    setElText('kpiInstAll', allCount);
+    setElText('kpiInstPendingApproval', pendingApproval);
     setElText('kpiInstPendingDsm', pendingDsm);
+    setElText('kpiInstApproved', approved);
     setElText('kpiInstRejected', rejected);
-    setElText('kpiInstCertified', certified);
   }
 
   function setSfeInstStatusFilter(status) {
     closeInstActionDropdown();
-    sfeInstStatusFilter = status;
+    const aliasMap = {
+      'MedRep Submission': 'Pending Approval',
+      'Draft': 'Approved',
+      'Certified': 'All'
+    };
+    const normalizedStatus = aliasMap[status] || status || 'All';
+    sfeInstStatusFilter = normalizedStatus;
     sfeInstCurrentPage = 1;
     document.querySelectorAll('#sfeInstNavCards .sfe-inst-nav-card').forEach(card => {
-      card.classList.toggle('active', card.getAttribute('data-status') === status);
+      card.classList.toggle('active', card.getAttribute('data-status') === normalizedStatus);
     });
     renderSfeInstitutionWorkbench();
   }
@@ -19295,17 +19293,17 @@ const BASELINE_ERP_TERRITORIES = [];
       const st = inst.workflow_state;
       const isProp = Boolean(inst.is_proposal || inst.is_medrep_submission || st === 'Pending Approval' || st === 'Pending Review');
 
-      if (sfeInstStatusFilter === 'MedRep Submission' || sfeInstStatusFilter === 'Pending Approval') {
+      if (sfeInstStatusFilter === 'All') {
+        // Show all institutions
+      } else if (sfeInstStatusFilter === 'Pending Approval' || sfeInstStatusFilter === 'MedRep Submission') {
         if (!isProp && st !== 'Pending Approval') return false;
-      } else if (sfeInstStatusFilter === 'Draft') {
-        // Institution Directory: All active masterlist facilities (Approved or Draft) that are not pending proposals/rejected/pending DSM
-        if ((st !== 'Approved' && st !== 'Draft') || isProp) return false;
+      } else if (sfeInstStatusFilter === 'Approved' || sfeInstStatusFilter === 'Draft') {
+        // Approved active masterlist facilities (Approved or Draft) that are not pending proposals/rejected/pending DSM
+        if ((st !== 'Approved' && st !== 'Draft') || isProp || inst.docstatus === 2) return false;
       } else if (sfeInstStatusFilter === 'Pending DSM Approval') {
         if (st !== 'Pending DSM Approval') return false;
       } else if (sfeInstStatusFilter === 'Rejected') {
         if (st !== 'Rejected' && inst.docstatus !== 2) return false;
-      } else if (sfeInstStatusFilter === 'Certified') {
-        if (!inst.is_certified) return false;
       }
 
       if (ownFilter !== 'ALL' && inst.ownership.toLowerCase() !== ownFilter.toLowerCase()) return false;
@@ -19460,12 +19458,13 @@ const BASELINE_ERP_TERRITORIES = [];
     const pageRows = filtered.slice(startIdx, startIdx + sfeInstPageSize);
 
     const filterLabelMap = {
-      'MedRep Submission': 'MedRep Submission',
-      'Draft': 'Institution Directory',
-      'Pending Approval': 'MedRep Submission',
+      'All': 'All',
+      'Pending Approval': 'Pending Approval',
+      'MedRep Submission': 'Pending Approval',
       'Pending DSM Approval': 'Pending DSM Approval',
-      'Rejected': 'Rejected Proposals',
-      'Certified': 'MedRep Certified'
+      'Approved': 'Approved',
+      'Draft': 'Approved',
+      'Rejected': 'Rejected'
     };
     const activeFilterLabel = filterLabelMap[sfeInstStatusFilter] || sfeInstStatusFilter;
 
@@ -20259,8 +20258,8 @@ const BASELINE_ERP_TERRITORIES = [];
     updateSfeInstitutionBadgesAndKpis();
     closeSfeProposeInstitutionModal();
 
-    // Automatically switch to MedRep Submission tab so user immediately sees their proposal
-    setSfeInstStatusFilter('MedRep Submission');
+    // Automatically switch to Pending Approval card so user immediately sees their proposal
+    setSfeInstStatusFilter('Pending Approval');
 
     if (isPortalInStreamlitMode()) {
       sendToStreamlit({
