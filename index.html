@@ -52,6 +52,7 @@
     window.addEventListener('message', function(ev) {
       if (ev && ev.data && ev.data.type === 'streamlit:render') {
         hasRendered = true;
+        window.__streamlitHasRendered = true;
         if (retryTimer) {
           clearInterval(retryTimer);
           retryTimer = null;
@@ -6767,9 +6768,17 @@ const BASELINE_ERP_TERRITORIES = [];
             showLoginView();
           }
         }, 9000);
-        if (isStreamlitActive) {
+        if (isStreamlitActive || window.__streamlitHasRendered) {
           window.__restoreDispatchSent = true;
           requestSessionRestoreFromStreamlit(savedToken);
+        } else {
+          // Safety dispatch in case streamlit:render arrived before listener or takes a beat
+          setTimeout(() => {
+            if (window.__restoringSession && !authenticatedUser && !window.__restoreDispatchSent) {
+              window.__restoreDispatchSent = true;
+              requestSessionRestoreFromStreamlit(savedToken);
+            }
+          }, 180);
         }
         return true;
       }
