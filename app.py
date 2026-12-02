@@ -4402,6 +4402,13 @@ def execute_tree_action(opener, action, payload):
                 cur_opts = _read_custom_field_select_options(opener, cf_name)
                 if cur_opts is None:
                     return "error", f'Could not read options from ERPNext Custom Field "{cf_name}" on {get_server_display_name()}.'
+                if not any(o.lower() == prog_name.lower() for o in cur_opts):
+                    ok_w, res_w = _write_custom_field_select_options(opener, cf_name, cur_opts + [prog_name], headers_json)
+                    if not ok_w:
+                        return "error", f'Could not add Program "{prog_name}" to ERPNext field "{cf_name}" on {get_server_display_name()}: {res_w}'
+                    if not any(o.lower() == prog_name.lower() for o in res_w):
+                        return "error", f'ERPNext did not persist Program "{prog_name}" on field "{cf_name}".'
+                    cur_opts = res_w
                 existing_opt = next((o for o in cur_opts if re.sub(r"\s+", " ", o).strip().lower() == norm_new_prog), None)
                 if existing_opt:
                     return "error", f'Program "{existing_opt}" already exists in the dropdown — search and select it instead.'
@@ -5192,8 +5199,14 @@ _active_prog = st.session_state.get("active_program", "Abbott Diabetes Care")
 _accounts_for_prog = st.session_state.get(f"live_accounts_{_active_prog}")
 if _accounts_for_prog is None:
     _accounts_for_prog = st.session_state.get("live_hcp_accounts")
+_server_authenticated = bool(
+    st.session_state.get("auth_response")
+    and isinstance(st.session_state["auth_response"], dict)
+    and st.session_state["auth_response"].get("authorized")
+)
 component_val = portal_component(
     auth_response=auth_to_deliver,
+    server_authenticated=_server_authenticated,
     reset_password_response=reset_to_deliver,
     live_territories=st.session_state["live_territories"],
     live_sales_persons=st.session_state["live_sales_persons"],

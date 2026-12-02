@@ -6728,24 +6728,11 @@ const BASELINE_ERP_TERRITORIES = [];
 
   function checkAuthSession() {
     // MANDATORY ZERO AUTO-LOGIN ON REFRESH OR REBOOT GUARANTEE:
-    // Strictly requires explicit user credential entry whenever the page is refreshed, rebooted, or updated.
+    // Strictly requires explicit user credential entry whenever the page/iframe is loaded, refreshed, rebooted, or updated.
+    // Never trust stale sessionStorage/localStorage across browser reloads (inside Streamlit iframes navigation.type is 'navigate', not 'reload').
     try {
       localStorage.removeItem('sfe_portal_user');
-      const isReload = (window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation')[0] && performance.getEntriesByType('navigation')[0].type === 'reload') || (window.performance && window.performance.navigation && window.performance.navigation.type === 1);
-      if (isReload) {
-        sessionStorage.removeItem('sfe_portal_user');
-      }
-      const isExplicitlyLoggedOut = sessionStorage.getItem('sfe_portal_logged_out') === '1';
-      if (!isExplicitlyLoggedOut && !isReload) {
-        const stored = sessionStorage.getItem('sfe_portal_user');
-        if (stored) {
-          const u = JSON.parse(stored);
-          if (u && (u.email || u.full_name)) {
-            applyAuthenticatedUser(u, false);
-            return true;
-          }
-        }
-      }
+      sessionStorage.removeItem('sfe_portal_user');
     } catch (_) {}
     authenticatedUser = null;
     showLoginView();
@@ -6879,9 +6866,13 @@ const BASELINE_ERP_TERRITORIES = [];
     }
   }
 
-    // Safe alias for displaying authenticated portal view
+  // Safe alias for displaying authenticated portal view (requires verified user object)
   function showAppView(user) {
-    const targetUser = user || authenticatedUser || { email: 'admin@pims.com', full_name: 'Administrator', role_title: 'Administrator' };
+    const targetUser = user || authenticatedUser;
+    if (!targetUser) {
+      showLoginView();
+      return;
+    }
     applyAuthenticatedUser(targetUser, false);
   }
 
@@ -7142,6 +7133,7 @@ const BASELINE_ERP_TERRITORIES = [];
       isStreamlitActive = true;
       try {
         const auth = event.data.args ? event.data.args.auth_response : null;
+        const serverAuthenticated = event.data.args ? event.data.args.server_authenticated : null;
         const resetResp = event.data.args ? event.data.args.reset_password_response : null;
         const liveTerrs = event.data.args ? event.data.args.live_territories : null;
         const liveSalesPersons = event.data.args ? event.data.args.live_sales_persons : null;
@@ -7273,8 +7265,9 @@ const BASELINE_ERP_TERRITORIES = [];
           if (auth.success && auth.authorized && auth.user) {
             SecurityIntrusionGuard.reset();
             sessionStorage.removeItem('sfe_portal_logged_out');
+            // Security invariant: keep authenticated user strictly in ephemeral JS memory (never persist to browser storage)
             try {
-              sessionStorage.setItem('sfe_portal_user', JSON.stringify(auth.user));
+              sessionStorage.removeItem('sfe_portal_user');
               localStorage.removeItem('sfe_portal_user');
             } catch (_) {}
             const pwdInput = document.getElementById('loginPassword');
@@ -7318,6 +7311,9 @@ const BASELINE_ERP_TERRITORIES = [];
               showToast(formattedMsg, 'error');
             }
           }
+        } else if (serverAuthenticated === false && (authenticatedUser || initialPortalLoaded)) {
+          // Server session is unauthenticated (page refreshed, rebooted, or expired): strictly lock to Login Page
+          showLoginView();
         }
 
 
@@ -7602,7 +7598,10 @@ const BASELINE_ERP_TERRITORIES = [];
 
       if (res.ok && data && data.success && data.authorized && data.user) {
         sessionStorage.removeItem('sfe_portal_logged_out');
-        sessionStorage.setItem('sfe_portal_user', JSON.stringify(data.user));
+        try {
+          sessionStorage.removeItem('sfe_portal_user');
+          localStorage.removeItem('sfe_portal_user');
+        } catch (_) {}
         if (pwdInput) pwdInput.value = '';
         loginNotificationShown = true;
         SecurityIntrusionGuard.reset();
