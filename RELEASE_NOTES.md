@@ -2,8 +2,9 @@
 
 ### `v.1.0.4` Changes
 - Fixed `Inactive` territories showing `Unassigned Rep` instead of the actual deactivated MedRep's name (preserved across page reloads in ERPNext while still clearing live assignment for the HCP App)
-- Updated the top-left header logo on both the Login Page and Homepage and simplified the header title to **SFE Admin Portal** (removed redundant "HCP Nexus" text)
+- Updated the top-left header logo on both the Login Page and Homepage with a transparent dark-header treatment (no white box, high-contrast white & cyan icon/text) and simplified the header title to **SFE Admin Portal**
 - Updated the Login Page icon to the dark-navy rounded **HN+** app emblem
+- Relocated the **Program** selector cleanly into the **Territory Tree** toolbar directly above the `All Territories` outline (and removed the `(ERPNext Masterlist Structure • Live Synchronization)` subtitle)
 - Replaced the top-header hamburger/`X` menu button with an interactive collapse arrow beside **Portal Navigation** and a sleek floating pop-up arrow button when collapsed
 - Updated portal version badge and release registry to `v.1.0.4`
 
